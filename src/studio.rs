@@ -136,10 +136,24 @@ impl Studio {
     }
 
     fn default_rooms(&mut self) {
-        let rooms = [("Guitar", InputSel::Mono(0)), ("Bass", InputSel::Mono(1)), ("Keys", InputSel::Stereo(2)), ("Vocals", InputSel::Mono(1))];
+        let rooms = [("Guitar", InputSel::Mono(0)), ("Bass", InputSel::Mono(1)), ("Keys", InputSel::Stereo(2)), ("Vocals", InputSel::Mono(1)), ("Drums", InputSel::None)];
         for (name, input) in rooms {
             self.add_room(name, input);
         }
+        // the Drums room: BeatPad's drum machine, then a bus compressor and a room
+        let d = self.s.rooms[4].id;
+        for k in ["drums", "rack_comp", "starfield"] {
+            let _ = self.add_pedal(d, k, None, None);
+        }
+        if let Some(sl) = self.s.rooms[4].slots.iter_mut().find(|s| s.kind == "drums") {
+            sl.params.insert("play".into(), 0.0);
+        }
+        if let Some(sl) = self.s.rooms[4].slots.iter_mut().find(|s| s.kind == "starfield") {
+            sl.params.insert("mix".into(), 15.0);
+            sl.params.insert("shimmer".into(), 0.0);
+            sl.params.insert("decay".into(), 1.2);
+        }
+        self.resend_room(d);
         // a starter guitar board
         let g = self.s.rooms[0].id;
         for k in ["tuner", "gate", "drive:green_drive", "mod:chorus", "rack83", "starfield"] {
@@ -288,12 +302,30 @@ impl Studio {
         let Some(spec) = sl.specs.get(index).cloned() else { return };
         let v = spec.clamp(value);
         sl.params.insert(spec.key.clone(), v);
+        if spec.rebuild {
+            // this control decides what gets built (a drum kit): rebuild the pedal here
+            self.rebuild_slot(room, id);
+            self.changed();
+            return;
+        }
+        let Some(sl) = self.slot_mut(room, id) else { return };
         let is_tae = sl.kind == "tae";
         self.remote.send(Cmd::Set { room, id, index, value: v });
         if is_tae {
             self.tae_set(index, v);
         }
         self.changed();
+    }
+
+    /// Build a pedal again from its state and swap it in, keeping its place.
+    fn rebuild_slot(&mut self, room: u32, id: u32) {
+        let Some(mut st) = self.slot_mut(room, id).cloned() else { return };
+        let slot = self.build_slot(room, &mut st);
+        if let Some(x) = self.slot_mut(room, id) {
+            *x = st;
+        }
+        self.remote.send(Cmd::Replace { room, slot });
+        self.send_expr();
     }
 
     // ---------------------------------------------------------------- TAE

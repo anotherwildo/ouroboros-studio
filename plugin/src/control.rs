@@ -243,9 +243,24 @@ impl Control {
         let Some(sl) = self.s.slots.iter_mut().find(|s| s.id == id) else { return };
         let Some(spec) = sl.specs.get(index) else { return };
         let v = spec.clamp(value);
+        let rebuild = spec.rebuild;
         sl.params.insert(spec.key.clone(), v);
-        self.send(Cmd::Set { room: ROOM, id, index, value: v });
+        if rebuild {
+            // this control decides what gets built (a drum kit): rebuild the pedal here
+            self.rebuild_slot(id);
+        } else {
+            self.send(Cmd::Set { room: ROOM, id, index, value: v });
+        }
         self.changed();
+    }
+
+    fn rebuild_slot(&mut self, id: u32) {
+        let Some(i) = self.s.slots.iter().position(|s| s.id == id) else { return };
+        let mut st = self.s.slots[i].clone();
+        let b = preset::build_slot(&mut st, &self.env(), crate::MAX_BLOCK);
+        self.s.slots[i] = st;
+        self.send(Cmd::Replace { room: ROOM, slot: b.slot });
+        self.send_targets();
     }
 
     pub fn set_file(&mut self, id: u32, file: String) -> Result<(), String> {

@@ -155,7 +155,7 @@ fn meter(ui: &mut egui::Ui, label: &str, peak: f32) {
 
 fn add_menu(ui: &mut egui::Ui, c: &mut Control, st: &mut UiState) {
     ui.menu_button(RichText::new("+ Add pedal").strong(), |ui| {
-        let order = ["Utility", "Dynamics", "Drive", "Filter", "Pitch", "Modulation", "Delay", "Reverb", "Amp & cab", "Rack", "Plugins", "Ouroboros FX"];
+        let order = ["Instruments", "Utility", "Dynamics", "Drive", "Filter", "Pitch", "Modulation", "Delay", "Reverb", "Amp & cab", "Rack", "Plugins", "Ouroboros FX"];
         for cat in order {
             let items: Vec<Entry> = st.catalog.iter().filter(|e| e.category == cat).cloned().collect();
             if items.is_empty() {
@@ -268,7 +268,7 @@ fn pedal_body(ui: &mut egui::Ui, c: &mut Control, st: &mut UiState, s: &ouroboro
             }
             let (r, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
             let act = c.readings.get(&id).map(|r| r.activity).unwrap_or(1.0);
-            let lit = if s.on { LED.gamma_multiply(if s.kind.starts_with("mod:") || s.kind == "wah" || s.kind == "env_filter" { 0.35 + 0.65 * act } else { 1.0 }) } else { Color32::from_rgb(0x3a, 0x0f, 0x0c) };
+            let lit = if s.on { LED.gamma_multiply(if s.kind.starts_with("mod:") || s.kind == "wah" || s.kind == "env_filter" || s.kind == "drums" { 0.35 + 0.65 * act } else { 1.0 }) } else { Color32::from_rgb(0x3a, 0x0f, 0x0c) };
             ui.painter().circle_filled(r.center(), 5.0, lit);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("x").on_hover_text("Remove from the board").clicked() {

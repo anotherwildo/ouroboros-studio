@@ -32,6 +32,7 @@ fn e(id: &str, name: &str, category: &'static str, needs: &'static str, color: &
 
 pub fn entries() -> Vec<Entry> {
     let mut v = vec![
+        e("drums", "Drums (BeatPad)", "Instruments", "", "#c0392b", "BeatPad's drum machine: patterns and kits in time with the studio"),
         e("tuner", "Tuner", "Utility", "", "#2b2f36", "Chromatic tuner; mutes while you tune"),
         e("gate", "Noise gate", "Dynamics", "", "#3a3f47", "Cuts hiss and hum between notes"),
         e("compressor", "Compressor", "Dynamics", "", "#1f6f8b", "Pedal compressor with blend"),
@@ -111,8 +112,18 @@ pub struct Env<'a> {
 
 /// Build a pedal. `file` is a NAM capture or IR (relative to the library) or an LV2 URI.
 pub fn build(kind: &str, file: Option<&str>, env: &Env) -> Result<Built, String> {
+    build_with(kind, file, &std::collections::BTreeMap::new(), env)
+}
+
+/// Build a pedal with its saved values, for the few whose controls decide what
+/// gets built (the drums' kit).
+pub fn build_with(kind: &str, file: Option<&str>, params: &std::collections::BTreeMap<String, f32>, env: &Env) -> Result<Built, String> {
     let sr = env.sr;
     Ok(match kind {
+        "drums" => {
+            let (d, specs) = crate::drums::Drums::new(sr, params)?;
+            plain(Box::new(d), specs, "Drums")
+        }
         "tuner" => {
             let (t, tap) = Tuner::new(sr);
             Built { pedal: Box::new(t), specs: Tuner::specs(), name: "Tuner".into(), tuner: Some(tap), note: None }

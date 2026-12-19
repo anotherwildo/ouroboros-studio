@@ -13,6 +13,7 @@ pub mod cab;
 pub mod catalog;
 pub mod delay;
 pub mod drives;
+pub mod drums;
 pub mod dsp;
 #[cfg(feature = "lv2")]
 pub mod lv2host;
