@@ -1,0 +1,94 @@
+# Ouroboros Studio and the Ouroboros Pedalboard (standalone app, CLAP and VST3).
+# Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
+# downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
+# (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
+%global fallback_version 0.2.0
+%global debug_package %{nil}
+
+Name:           ouroboros-studio
+Version:        %{?pkg_version}%{!?pkg_version:%{fallback_version}}
+Release:        1%{?dist}
+Summary:        Looper studio with instrument rooms and a virtual pedalboard
+
+License:        GPL-3.0-or-later
+URL:            https://github.com/anotherwildo/ouroboros-studio
+Source0:        %{name}-%{version}.tar.gz
+
+ExclusiveArch:  x86_64
+BuildRequires:  cargo
+BuildRequires:  rust
+BuildRequires:  gcc
+BuildRequires:  git-core
+BuildRequires:  pkgconfig(alsa)
+BuildRequires:  pkgconfig(jack)
+BuildRequires:  pkgconfig(lilv-0)
+BuildRequires:  pkgconfig(x11)
+BuildRequires:  pkgconfig(x11-xcb)
+BuildRequires:  pkgconfig(xcb)
+BuildRequires:  pkgconfig(xcursor)
+BuildRequires:  pkgconfig(gl)
+BuildRequires:  pkgconfig(wayland-client)
+BuildRequires:  pkgconfig(xkbcommon-x11)
+BuildRequires:  desktop-file-utils
+Requires:       pipewire-jack-audio-connection-kit
+Requires:       xdg-utils
+
+%description
+Ouroboros Studio grows the Ouroboros looper into a studio. Each instrument has
+a room with its own pedalboard, and you play it from a browser on any device.
+The pedalboard has 65 pedal types: drives and fuzzes, modulation, wahs and
+envelope filters, pitch shifters and harmonizers, rack delays, reverbs and
+compressors, Neural Amp Modeler amps, cabinet IRs, LV2 plugins and hardware
+inserts. Pedals can be reordered and saved as presets, and knobs can follow an
+expression pedal.
+
+The same board is also packaged as Ouroboros Pedalboard, a standalone app and
+a CLAP and VST3 plugin that share presets with the studio.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+export CARGO_HOME=$PWD/.cargo-home
+cargo build --release --locked -p ouroboros-studio -p ouroboros-pedalboard
+
+%install
+install -Dpm 0755 target/release/ouroboros-studio %{buildroot}%{_bindir}/ouroboros-studio
+install -Dpm 0755 target/release/ouroboros_pedalboard %{buildroot}%{_bindir}/ouroboros-pedalboard
+install -Dpm 0755 target/release/libouroboros_pedalboard.so "%{buildroot}%{_prefix}/lib/clap/Ouroboros Pedalboard.clap"
+mkdir -p "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3/Contents/x86_64-linux"
+ln -s "../../../../clap/Ouroboros Pedalboard.clap" \
+    "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3/Contents/x86_64-linux/Ouroboros Pedalboard.so"
+for app in ouroboros-studio ouroboros-pedalboard; do
+    install -Dpm 0644 data/$app.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/$app.svg
+    desktop-file-install --dir=%{buildroot}%{_datadir}/applications data/$app.desktop
+done
+
+%check
+export CARGO_HOME=$PWD/.cargo-home
+cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ouroboros-pedalboard
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/ouroboros-studio
+%{_bindir}/ouroboros-pedalboard
+%dir %{_prefix}/lib/clap
+"%{_prefix}/lib/clap/Ouroboros Pedalboard.clap"
+%dir %{_prefix}/lib/vst3
+"%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3"
+%{_datadir}/applications/ouroboros-studio.desktop
+%{_datadir}/applications/ouroboros-pedalboard.desktop
+%{_datadir}/icons/hicolor/scalable/apps/ouroboros-studio.svg
+%{_datadir}/icons/hicolor/scalable/apps/ouroboros-pedalboard.svg
+
+%changelog
+* Sat Dec 19 2026 anotherwildo - 0.2.0-1
+- Ouroboros Pedalboard: the board as a standalone app and CLAP/VST3 plugin
+- Runs on macOS (CoreAudio and CoreMIDI)
+- Drums room on BeatPad's drum engine
+- MIDI page: routes from controllers to the studio and MIDI outputs
+- Menu entry that starts the studio and opens it in the browser
+
+* Fri Dec 18 2026 anotherwildo - 0.1.0-1
+- First release: the pedalboard, rooms and web UI

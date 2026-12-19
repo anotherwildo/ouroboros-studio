@@ -10,7 +10,12 @@ COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY web web
 COPY pedals pedals
-RUN cargo build --release && strip target/release/ouroboros-studio
+# The rest of the workspace (the plugin isn't built here, but Cargo reads it)
+COPY plugin plugin
+COPY xtask xtask
+COPY patches patches
+COPY .cargo .cargo
+RUN cargo build --release --locked -p ouroboros-studio && strip target/release/ouroboros-studio
 
 FROM debian:bookworm-slim
 # pipewire-jack provides a libjack that talks to the host's PipeWire socket

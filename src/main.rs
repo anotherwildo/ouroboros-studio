@@ -3,6 +3,7 @@
 //!   ouroboros-studio                 run on PipeWire/JACK, UI on port 7878
 //!   ouroboros-studio --demo          no audio device; a built-in player strums into the rooms
 //!   ouroboros-studio --backend native   CoreAudio/CoreMIDI (the default on macOS), or ALSA on Linux
+//!   ouroboros-studio --open          also open the studio in the browser (what the menu entry does)
 //!   ouroboros-studio render BOARD IN.wav OUT.wav   run a saved board preset over a file
 
 use ouroboros_studio::backend;
@@ -101,11 +102,32 @@ async fn main() {
         }
     };
     let _ = autoconnect;
+    if args.iter().any(|a| a == "--open") {
+        open_browser(port);
+    }
     let shared = Arc::new(Mutex::new(studio));
     if let Err(e) = web::serve(shared, port, &bind).await {
         eprintln!("Couldn't start the web UI on port {port}: {e}");
+        if args.iter().any(|a| a == "--open") {
+            // Most likely the studio is already running: let the browser open it
+            std::thread::sleep(std::time::Duration::from_millis(600));
+        }
         std::process::exit(3);
     }
+}
+
+/// Opens the web UI in the default browser once the server is up. If the
+/// studio is already running, its port is taken and this one exits, but the
+/// browser still opens the running studio.
+fn open_browser(port: u16) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let url = format!("http://localhost:{port}");
+        let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        if let Err(e) = std::process::Command::new(cmd).arg(&url).spawn() {
+            eprintln!("Open {url} in your browser ({cmd}: {e})");
+        }
+    });
 }
 
 /// render BOARD IN.wav OUT.wav [--home DIR]
