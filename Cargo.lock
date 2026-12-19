@@ -1719,6 +1719,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "midi-bridge-core"
+version = "0.2.0"
+source = "git+https://github.com/anotherwildo/midi-bridge?branch=main#0c338190af8b065da8c5b4bde89a4012919f6e26"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "midi-consts"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2361,6 +2370,7 @@ dependencies = [
  "futures-util",
  "hound",
  "jack 0.13.5",
+ "midi-bridge-core",
  "midir",
  "ouroboros-pedals",
  "parking_lot 0.12.5",
