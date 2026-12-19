@@ -5,34 +5,12 @@
 use crate::board::{self, Cmd, ExprAssign, InputSel, Msg, Remote, Room, Slot, SwitchAssign};
 use crate::builtin::{TunerReading, TunerTap};
 use crate::catalog::{self, Entry, Env};
-use crate::pedal::{ParamSpec, Reading};
+use crate::pedal::Reading;
+pub use ouroboros_pedals::preset::{self, BoardPreset, SlotState};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SlotState {
-    pub id: u32,
-    pub kind: String,
-    pub name: String,
-    #[serde(default)]
-    pub file: Option<String>,
-    pub on: bool,
-    /// Values by control key, so presets survive new controls being added.
-    pub params: BTreeMap<String, f32>,
-    #[serde(skip)]
-    pub specs: Vec<ParamSpec>,
-    #[serde(skip)]
-    pub note: Option<String>,
-}
-
-impl SlotState {
-    pub fn value(&self, i: usize) -> f32 {
-        let s = &self.specs[i];
-        s.clamp(*self.params.get(&s.key).unwrap_or(&s.default))
-    }
-}
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RoomState {
@@ -79,13 +57,6 @@ pub struct Session {
     pub next_id: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct BoardPreset {
-    pub slots: Vec<SlotState>,
-    /// Expression targets on this board, by position in `slots`.
-    #[serde(default)]
-    pub expr: Vec<(usize, String, f32, f32)>,
-}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
@@ -211,35 +182,14 @@ impl Studio {
 
     /// Build the audio side of a slot from its state.
     fn build_slot(&mut self, room: u32, st: &mut SlotState) -> Box<Slot> {
-        let built = catalog::build(&st.kind, st.file.as_deref(), &self.env());
-        let pedal: Box<dyn crate::pedal::Pedal> = match built {
-            Ok(mut b) => {
-                st.specs = b.specs;
-                if st.name.is_empty() {
-                    st.name = b.name;
-                }
-                st.note = b.note;
-                if let Some(tap) = b.tuner.take() {
-                    self.tuners.insert((room, st.id), tap);
-                }
-                b.pedal
-            }
-            Err(e) => {
-                // keep its place on the board so the preset isn't lost
-                st.note = Some(e);
-                st.specs = vec![];
-                Box::new(crate::pedal::Thru)
-            }
-        };
-        let mut slot = Slot::new(st.id, st.on, pedal, self.max_block);
-        for i in 0..st.specs.len() {
-            let v = st.value(i);
-            slot.pedal_mut().set(i, v);
+        let built = preset::build_slot(st, &self.env(), self.max_block);
+        if let Some(tap) = built.tuner {
+            self.tuners.insert((room, st.id), tap);
         }
         if st.kind == "tae" {
             self.ensure_tae();
         }
-        slot
+        built.slot
     }
 
     fn resend_room(&mut self, room: u32) {
@@ -310,7 +260,7 @@ impl Studio {
 
     pub fn add_pedal(&mut self, room: u32, kind: &str, file: Option<String>, at: Option<usize>) -> Result<u32, String> {
         let id = self.id();
-        let mut st = SlotState { id, kind: kind.into(), name: String::new(), file, on: true, params: BTreeMap::new(), specs: vec![], note: None };
+        let mut st = SlotState::new(id, kind, file);
         let slot = self.build_slot(room, &mut st);
         if st.specs.is_empty() && st.note.is_some() && st.kind != "tae" {
             return Err(st.note.unwrap());
@@ -386,30 +336,6 @@ impl Studio {
 
     // ------------------------------------------------------------- presets
 
-    fn safe(name: &str) -> String {
-        name.chars().filter(|c| c.is_alphanumeric() || " -_.".contains(*c)).collect::<String>().trim().to_string()
-    }
-
-    fn list(dir: &Path, ext: &[&str]) -> Vec<String> {
-        let mut out = vec![];
-        fn walk(base: &Path, d: &Path, ext: &[&str], out: &mut Vec<String>) {
-            let Ok(rd) = std::fs::read_dir(d) else { return };
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(base, &p, ext, out);
-                } else if p.extension().map(|x| ext.iter().any(|e| x.eq_ignore_ascii_case(e))).unwrap_or(false) {
-                    if let Ok(rel) = p.strip_prefix(base) {
-                        out.push(rel.to_string_lossy().to_string());
-                    }
-                }
-            }
-        }
-        walk(dir, dir, ext, &mut out);
-        out.sort();
-        out
-    }
-
     pub fn save_board(&mut self, room: u32, name: &str) -> Result<(), String> {
         let r = self.s.rooms.iter().find(|r| r.id == room).ok_or("No such room")?;
         let expr = self
@@ -420,20 +346,15 @@ impl Studio {
             .filter(|t| t.room == room)
             .filter_map(|t| r.slots.iter().position(|s| s.id == t.slot).map(|i| (i, t.key.clone(), t.heel, t.toe)))
             .collect();
-        let p = BoardPreset { slots: r.slots.clone(), expr };
-        let n = Self::safe(name);
-        if n.is_empty() {
-            return Err("Give the preset a name".into());
-        }
-        std::fs::write(self.home.join("presets/boards").join(format!("{n}.json")), serde_json::to_string_pretty(&p).unwrap()).map_err(|e| e.to_string())?;
+        let p = BoardPreset { slots: r.slots.clone(), expr, macros: vec![] };
+        let n = preset::save_board(&self.home, name, &p)?;
         self.message = Some(format!("Saved board preset “{n}”"));
         self.changed();
         Ok(())
     }
 
     pub fn load_board(&mut self, room: u32, name: &str) -> Result<(), String> {
-        let path = self.home.join("presets/boards").join(format!("{}.json", Self::safe(name)));
-        let p: BoardPreset = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let p = preset::load_board(&self.home, name)?;
         // fresh ids so footswitches and expression on other rooms never collide
         let mut slots = p.slots;
         for s in slots.iter_mut() {
@@ -449,17 +370,14 @@ impl Studio {
         let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
         r.slots = slots;
         self.resend_room(room);
-        self.message = Some(format!("Loaded “{}”", Self::safe(name)));
+        self.message = Some(format!("Loaded “{name}”"));
         self.changed();
         Ok(())
     }
 
     pub fn save_pedal_preset(&mut self, room: u32, id: u32, name: &str) -> Result<(), String> {
         let sl = self.slot_mut(room, id).ok_or("No such pedal")?.clone();
-        let dir = self.home.join("presets/pedals").join(Self::safe(&sl.kind.replace(':', "_")));
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        let n = Self::safe(name);
-        std::fs::write(dir.join(format!("{n}.json")), serde_json::to_string_pretty(&sl.params).unwrap()).map_err(|e| e.to_string())?;
+        let n = preset::save_pedal(&self.home, &sl.kind, name, &sl.params)?;
         self.message = Some(format!("Saved {} preset “{n}”", sl.name));
         self.changed();
         Ok(())
@@ -467,8 +385,7 @@ impl Studio {
 
     pub fn load_pedal_preset(&mut self, room: u32, id: u32, name: &str) -> Result<(), String> {
         let sl = self.slot_mut(room, id).ok_or("No such pedal")?.clone();
-        let path = self.home.join("presets/pedals").join(Self::safe(&sl.kind.replace(':', "_"))).join(format!("{}.json", Self::safe(name)));
-        let params: BTreeMap<String, f32> = serde_json::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let params = preset::load_pedal(&self.home, &sl.kind, name)?;
         for (i, spec) in sl.specs.iter().enumerate() {
             if let Some(v) = params.get(&spec.key) {
                 self.set(room, id, i, *v);
@@ -482,8 +399,7 @@ impl Studio {
         if let Ok(rd) = std::fs::read_dir(self.home.join("presets/pedals")) {
             for e in rd.flatten() {
                 let kind = e.file_name().to_string_lossy().replacen('_', ":", 1);
-                let names: Vec<String> = Self::list(&e.path(), &["json"]).into_iter().map(|n| n.trim_end_matches(".json").to_string()).collect();
-                m.insert(kind, names);
+                m.insert(kind.clone(), preset::pedal_preset_names(&self.home, &kind));
             }
         }
         m
@@ -739,10 +655,10 @@ impl Studio {
             "master": self.s.master,
             "catalog": catalog,
             "library": {
-                "nam": Self::list(&self.home, &["nam"]),
-                "irs": Self::list(&self.home, &["wav"]),
+                "nam": preset::list(&self.home, &["nam"]),
+                "irs": preset::list(&self.home, &["wav"]),
                 "lv2": lv2,
-                "boards": Self::list(&self.home.join("presets/boards"), &["json"]).into_iter().map(|n| n.trim_end_matches(".json").to_string()).collect::<Vec<_>>(),
+                "boards": preset::board_names(&self.home),
                 "pedal_presets": self.pedal_presets(),
                 "home": self.home,
             },

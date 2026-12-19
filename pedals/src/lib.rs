@@ -4,6 +4,7 @@
 //! Ouroboros's 18 effects come from `ouroboros-engine`, so they stay in step
 //! with the looper.
 pub use ouroboros_engine::fx;
+pub use ouroboros_engine::platform;
 
 pub mod amp;
 pub mod board;
@@ -19,5 +20,6 @@ pub mod modulation;
 pub mod outboard;
 pub mod pedal;
 pub mod pitch;
+pub mod preset;
 pub mod rack;
 pub mod reverb;

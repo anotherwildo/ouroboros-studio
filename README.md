@@ -26,6 +26,27 @@ song timeline come next (see the Ouroboros Studio plan).
 - **Rooms**: Guitar, Bass, Keys and Vocals to start, each with its own input
   (In 1–4 or a stereo pair), level, mute and board. Add more with +.
 
+## The pedalboard as a plugin
+
+**Ouroboros Pedalboard** is the same board as a CLAP/VST3 plugin and a
+standalone app, for Linux and macOS (Apple Silicon and Intel). It has every
+pedal except the two that need the studio's interface and MIDI links (the
+outboard insert and the TAE pedal), and LV2 plugins on Linux.
+
+![Ouroboros Pedalboard](docs/screenshot-plugin.png)
+
+- Board and pedal presets are the same files the studio uses
+  (`~/Music/Ouroboros Studio/presets`), so a board moves between your DAW and the studio.
+- **Expression** and **Macros 1–8** are plugin parameters: automate them in your
+  DAW or map hardware to them. Pick one under **Assign** and click knobs to put
+  them on it, each with its own range.
+- MIDI CCs reach it too: learn the expression pedal's CC and footswitches per pedal.
+- Delays and modulation follow the DAW's tempo. The board is saved in your project.
+
+Build it with `cargo xtask bundle ouroboros-pedalboard --release` (Linux needs
+the X11 and GL development packages, like Ouroboros). The **Pedalboard plugin**
+workflow builds the macOS version and attaches it to each `v*` release.
+
 ## Pedals
 
 | Group | Pedals |
@@ -91,6 +112,7 @@ to `/usr/lib/lv2`).
   OS-specific code, so the studio, the pedalboard plugin and Mac or iOS
   versions all run it. LV2 hosting and the TAE pedal's controls are optional
   features.
+- **`plugin/`** is the pedalboard plugin and standalone app (nih-plug, egui).
 - **`src/`** is the studio: `studio.rs` (rooms, presets, expression, MIDI learn),
   `backend.rs` (PipeWire/JACK and the demo player), `web.rs` and `web/index.html`.
 

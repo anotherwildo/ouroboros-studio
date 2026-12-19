@@ -32,4 +32,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev liblilv-dev libasound2-dev lv2-dev mda-lv2
-      - run: cargo test --workspace --release
+      - run: cargo test --release -p ouroboros-studio -p ouroboros-pedals

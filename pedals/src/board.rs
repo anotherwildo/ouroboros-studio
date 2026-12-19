@@ -9,6 +9,9 @@ use crate::pedal::{Ctx, Inserts, ParamSpec, Pedal, Reading};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 pub const MAX_SLOTS: usize = 64;
+/// Control sources: 0 is the expression pedal, 1–8 are macros (the plugin's
+/// automatable knobs).
+pub const SOURCES: usize = 9;
 pub const MAX_ROOMS: usize = 16;
 
 pub struct Slot {
@@ -69,6 +72,8 @@ impl Room {
 
 #[derive(Clone, Debug)]
 pub struct ExprAssign {
+    /// 0 = the expression pedal, 1–8 = a macro.
+    pub src: usize,
     pub room: u32,
     pub slot: u32,
     pub param: usize,
@@ -81,7 +86,13 @@ pub struct ExprAssign {
 
 impl ExprAssign {
     pub fn new(room: u32, slot: u32, param: usize, heel: f32, toe: f32, spec: ParamSpec) -> Self {
-        Self { room, slot, param, heel, toe, spec, last: f32::NAN }
+        Self { src: 0, room, slot, param, heel, toe, spec, last: f32::NAN }
+    }
+
+    /// The same, driven by macro `src` (1–8) instead of the expression pedal.
+    pub fn from_source(mut self, src: usize) -> Self {
+        self.src = src.min(SOURCES - 1);
+        self
     }
 }
 
@@ -107,6 +118,8 @@ pub enum Cmd {
     Expr(Box<Vec<ExprAssign>>),
     ExprCc(Option<u8>),
     ExprValue(f32),
+    /// A macro (1–8) or the expression pedal (0) moved.
+    Source(usize, f32),
     Switches(Box<Vec<SwitchAssign>>),
     Tempo(f64),
     Master(f32),
@@ -162,7 +175,7 @@ pub struct Engine {
     trash: Producer<Trash>,
     expr: Box<Vec<ExprAssign>>,
     expr_cc: Option<u8>,
-    expr_val: f32,
+    sources: [f32; SOURCES],
     expr_dirty: bool,
     switches: Box<Vec<SwitchAssign>>,
     tempo: f64,
@@ -186,7 +199,7 @@ impl Engine {
             trash: ttx,
             expr: Box::new(Vec::new()),
             expr_cc: Some(11),
-            expr_val: 0.0,
+            sources: [0.0; SOURCES],
             expr_dirty: false,
             switches: Box::new(Vec::new()),
             tempo: 120.0,
@@ -296,10 +309,8 @@ impl Engine {
                 let _ = self.trash.push(Trash::Expr(e));
             }
             Cmd::ExprCc(cc) => self.expr_cc = cc,
-            Cmd::ExprValue(v) => {
-                self.expr_val = v.clamp(0.0, 1.0);
-                self.expr_dirty = true;
-            }
+            Cmd::ExprValue(v) => self.set_source(0, v),
+            Cmd::Source(src, v) => self.set_source(src, v),
             Cmd::Switches(mut s) => {
                 std::mem::swap(&mut self.switches, &mut s);
                 let _ = self.trash.push(Trash::Switches(s));
@@ -316,8 +327,7 @@ impl Engine {
         let (ch, cc, val) = (m[0] & 0x0F, m[1], m[2]);
         let _ = self.tx.push(Msg::Cc { channel: ch, cc, value: val });
         if Some(cc) == self.expr_cc {
-            self.expr_val = val as f32 / 127.0;
-            self.expr_dirty = true;
+            self.set_source(0, val as f32 / 127.0);
         }
         for i in 0..self.switches.len() {
             let sw = self.switches[i];
@@ -333,14 +343,31 @@ impl Engine {
         }
     }
 
+    /// Move the expression pedal (0) or a macro (1–8), 0..1. For hosts that own
+    /// the engine directly (the plugin reads its DAW parameters each block).
+    pub fn set_source(&mut self, src: usize, v: f32) {
+        let v = v.clamp(0.0, 1.0);
+        if let Some(s) = self.sources.get_mut(src) {
+            if *s != v {
+                *s = v;
+                self.expr_dirty = true;
+            }
+        }
+    }
+
+    /// The tempo the delays and modulation sync to.
+    pub fn set_tempo(&mut self, bpm: f64) {
+        self.tempo = bpm.clamp(20.0, 300.0);
+    }
+
     fn run_expression(&mut self) {
         if !self.expr_dirty {
             return;
         }
         self.expr_dirty = false;
-        let e = self.expr_val;
-        let _ = self.tx.push(Msg::Expr(e));
+        let _ = self.tx.push(Msg::Expr(self.sources[0]));
         for a in self.expr.iter_mut() {
+            let e = self.sources[a.src];
             let v = a.spec.from_unit(a.heel + (a.toe - a.heel) * e);
             if v == a.last {
                 continue;
