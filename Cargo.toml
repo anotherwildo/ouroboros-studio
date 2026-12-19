@@ -30,6 +30,8 @@ jack = { version = "0.13", optional = true }
 # CoreAudio/CoreMIDI on macOS (and ALSA on Linux with --backend native)
 cpal = "0.15"
 midir = "0.9"
+# MIDI Bridge's routing and message processing, for the MIDI page
+midi-bridge-core = { git = "https://github.com/anotherwildo/midi-bridge", branch = "main" }
 tae-core = { git = "https://github.com/anotherwildo/tae-control", optional = true }  # with ALSA: the TAE pedal's MIDI link
 
 # nih_plug_egui with Ouroboros's one change (no sRGB framebuffer request), so

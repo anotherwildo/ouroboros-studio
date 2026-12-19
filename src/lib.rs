@@ -6,5 +6,6 @@ pub use ouroboros_pedals::{amp, board, builtin, cab, catalog, delay, drives, dsp
 pub use ouroboros_pedals::lv2host;
 
 pub mod backend;
+pub mod midi;
 pub mod studio;
 pub mod web;

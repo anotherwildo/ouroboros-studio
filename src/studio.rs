@@ -50,6 +50,12 @@ pub struct SwitchState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub rooms: Vec<RoomState>,
+    /// The MIDI page's routes (MIDI Bridge processing).
+    #[serde(default = "crate::midi::default_routes")]
+    pub midi_routes: Vec<crate::midi::MidiRoute>,
+    /// Native backend: the device for each MIDI output.
+    #[serde(default)]
+    pub midi_outs: Vec<String>,
     pub expr: ExprState,
     pub switches: Vec<SwitchState>,
     pub tempo: f64,
@@ -77,6 +83,10 @@ pub struct Live {
 
 pub struct Studio {
     pub s: Session,
+    /// Shared with the audio backend, which routes incoming MIDI through it.
+    pub router: std::sync::Arc<parking_lot::Mutex<crate::midi::Router>>,
+    /// "jack", "native" or "demo".
+    pub backend: &'static str,
     pub sr: f32,
     pub max_block: usize,
     pub home: PathBuf,
@@ -103,8 +113,12 @@ impl Studio {
             let _ = std::fs::create_dir_all(home.join(d));
         }
         let mut st = Self {
+            router: std::sync::Arc::new(parking_lot::Mutex::new(crate::midi::Router::new(&crate::midi::default_routes()))),
+            backend: "demo",
             s: Session {
                 rooms: vec![],
+                midi_routes: crate::midi::default_routes(),
+                midi_outs: vec![],
                 expr: ExprState { cc: Some(11), value: 0.0, targets: vec![] },
                 switches: vec![],
                 tempo: 120.0,
@@ -230,6 +244,7 @@ impl Studio {
             self.send_room_cfg(id);
             self.resend_room(id);
         }
+        self.router.lock().set_routes(&self.s.midi_routes);
         self.remote.send(Cmd::Tempo(self.s.tempo));
         self.remote.send(Cmd::Master(self.s.master));
         self.remote.send(Cmd::ExprCc(self.s.expr.cc));
@@ -261,6 +276,21 @@ impl Studio {
     }
 
     // -------------------------------------------------------------- rooms
+
+    /// Tell the studio which backend it's on, and open the native backend's MIDI outputs.
+    pub fn set_backend(&mut self, b: &'static str) {
+        self.backend = b;
+        if b == "native" {
+            let outs = self.s.midi_outs.clone();
+            let mut r = self.router.lock();
+            for (n, name) in outs.iter().enumerate() {
+                if let Err(e) = crate::midi::open_output(&mut r, n, name) {
+                    self.message = Some(e);
+                }
+            }
+        }
+        self.version += 1;
+    }
 
     pub fn add_room(&mut self, name: &str, input: InputSel) -> u32 {
         let id = self.id();
@@ -555,6 +585,39 @@ impl Studio {
                 self.changed();
             }
             "cancel_learn" => self.learn = None,
+            "midi_route" => {
+                let r: crate::midi::MidiRoute = serde_json::from_value(a.get("route").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
+                match self.s.midi_routes.iter_mut().find(|x| x.id == r.id) {
+                    Some(x) => *x = r,
+                    None => self.s.midi_routes.push(r),
+                }
+                self.router.lock().set_routes(&self.s.midi_routes);
+                self.changed();
+            }
+            "midi_route_add" => {
+                let id = self.id();
+                let dest = if a.get("out").is_some() { crate::midi::Dest::Out(u("out").unwrap_or(0) as usize) } else { crate::midi::Dest::Studio };
+                let name = match dest {
+                    crate::midi::Dest::Studio => "Controllers → studio".to_string(),
+                    crate::midi::Dest::Out(n) => format!("Controllers → MIDI out {}", n + 1),
+                };
+                self.s.midi_routes.push(crate::midi::MidiRoute { id, name, dest, enabled: true, processing: Default::default() });
+                self.router.lock().set_routes(&self.s.midi_routes);
+                self.changed();
+            }
+            "midi_route_remove" => {
+                self.s.midi_routes.retain(|r| r.id != id);
+                self.router.lock().set_routes(&self.s.midi_routes);
+                self.changed();
+            }
+            "midi_out_device" => {
+                let n = u("n").unwrap_or(0) as usize;
+                let name = s("name").unwrap_or_default();
+                crate::midi::open_output(&mut self.router.lock(), n, &name)?;
+                self.s.midi_outs.resize(crate::midi::OUTS, String::new());
+                self.s.midi_outs[n] = name;
+                self.changed();
+            }
             "save_board" => self.save_board(room, &s("name").unwrap_or_default())?,
             "load_board" => self.load_board(room, &s("name").unwrap_or_default())?,
             "save_pedal_preset" => self.save_pedal_preset(room, id, &s("name").unwrap_or_default())?,
@@ -695,6 +758,12 @@ impl Studio {
                 "home": self.home,
             },
             "learn": self.learn,
+            "midi": {
+                "routes": self.s.midi_routes,
+                "outs": self.s.midi_outs,
+                "backend": self.backend,
+                "devices": if self.backend == "native" { crate::midi::output_devices() } else { vec![] },
+            },
             "message": self.message,
             "tae": self.tae_json(),
         })
