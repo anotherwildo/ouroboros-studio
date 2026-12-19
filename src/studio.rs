@@ -314,7 +314,9 @@ impl Studio {
 
     /// Give a room its six loop tracks (they run after its pedals).
     fn start_loops(&mut self, room: u32, cfg: &crate::loops::LoopCfg) {
-        let (stage, remote) = crate::loops::new(self.sr, self.max_block, cfg);
+        // loops are saved with the session (not in tests or offline renders)
+        let dir = self.autosave.then(|| self.home.join("loops").join(room.to_string()));
+        let (stage, remote) = crate::loops::with_dir(self.sr, self.max_block, cfg, dir);
         self.remote.send(Cmd::Stage { room, stage: Some(stage) });
         self.loops.insert(room, remote);
     }
@@ -565,6 +567,7 @@ impl Studio {
             "remove_room" => {
                 self.s.rooms.retain(|r| r.id != room);
                 self.loops.remove(&room);
+                let _ = std::fs::remove_dir_all(self.home.join("loops").join(room.to_string()));
                 self.s.expr.targets.retain(|t| t.room != room);
                 self.s.switches.retain(|t| t.room != room);
                 self.remote.send(Cmd::RemoveRoom(room));

@@ -43,7 +43,10 @@ or undo on a track, or all start/stop, undo last, stop all and clear all. The
 switch is read on the audio thread, so a press lands where you played it.
 **Monitor** turns off to hear only the loops.
 
-Loops are kept while the studio runs; saving them with the session comes next.
+Loops are saved as you go, in `loops/<room>/` in your library (a WAV per
+track), and come back stopped, ready to play, when the studio starts again.
+They're copied out of the audio thread a small piece at a time, so saving never
+causes a dropout.
 
 ## The pedalboard as a plugin
 
