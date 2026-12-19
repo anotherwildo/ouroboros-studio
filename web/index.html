@@ -17,6 +17,7 @@ button,select,input{font:inherit;color:inherit}
 button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
 button:hover{border-color:#3a424e}
 button.primary{background:var(--accent);color:#1a1205;border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.4;cursor:default}
 button.on{background:#2b2312;border-color:var(--accent);color:var(--accent)}
 select,input[type=text],input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
@@ -73,6 +74,31 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 .tuner .bar .c{position:absolute;left:50%;top:-4px;width:2px;height:18px;background:var(--ok)}
 .add{align-self:center;width:120px;height:160px;border:2px dashed var(--line);border-radius:14px;background:transparent;color:var(--dim);font-size:14px}
 .dropmark{width:6px;align-self:stretch;border-radius:3px;background:var(--accent);margin:0 -16px}
+/* loop tracks */
+.loops{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.loopbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.loopbar h3{margin:0 6px 0 0;font-size:16px}
+.beats{display:flex;gap:5px;align-items:center}
+.beats i{width:10px;height:10px;border-radius:50%;background:var(--panel2);border:1px solid var(--line)}
+.beats i.now{background:var(--accent);border-color:var(--accent)}
+.beats i.one.now{background:var(--ok);border-color:var(--ok)}
+.ltracks{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+.ltrack{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.ltrack .top{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--dim)}
+.ring{width:22px;height:22px}
+.recbtn{height:64px;border-radius:12px;font-size:16px;font-weight:700;letter-spacing:.02em;border:2px solid var(--line);background:#14171b;color:var(--dim);touch-action:manipulation}
+.recbtn.recording{background:#4a1512;border-color:var(--bad);color:#ffb3ad}
+.recbtn.overdubbing{background:#47390f;border-color:var(--accent);color:#ffd88a}
+.recbtn.playing{background:#123a28;border-color:var(--ok);color:#a6f0c9}
+.recbtn.stopped{background:#1b1f25;color:var(--ink)}
+.recbtn.waiting,.recbtn.armed{animation:blink .5s steps(2) infinite}
+@keyframes blink{50%{border-color:var(--ink)}}
+.lrow{display:flex;gap:6px}
+.lrow button{flex:1;padding:6px 4px;font-size:12px}
+.ltrack input[type=range]{width:100%}
+.lmeter{height:4px;background:#0d0f12;border-radius:2px;overflow:hidden}
+.lmeter i{display:block;height:100%;width:0;background:var(--ok)}
+.fsrow{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 /* expression dock */
 .dock{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:16px;align-items:stretch;z-index:20}
 .exp-pedal{width:92px;display:flex;flex-direction:column;align-items:center;gap:4px}
@@ -100,7 +126,9 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 .param input[type=range]{width:100%}
 .toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);background:#222;border:1px solid var(--line);padding:8px 14px;border-radius:10px;z-index:80;font-size:13px;display:none}
 .offline{color:var(--bad)}
+@media(max-width:900px){.ltracks{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:640px){
+  .ltracks{grid-template-columns:repeat(2,1fr)}
   main{padding:10px 10px 230px}
   .board{padding:14px;gap:16px;justify-content:center}
   .jack{display:none}
@@ -152,6 +180,7 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 "use strict";
 let S = null;            // studio state
 let L = {};              // live readings
+let LP = {};             // live loop tracks, by room id
 let room = null;         // selected room id
 let ws = null;
 let assigning = false;   // expression assign mode
@@ -192,7 +221,7 @@ function connect() {
       if (midiOpen && $("#sheet").classList.contains("open") && document.activeElement?.tagName !== "INPUT") openMidi();
     }
     if (m.error) toast(m.error);
-    if (m.live) { L = m.live; live(); }
+    if (m.live) { L = m.live; LP = m.loops || {}; live(); loopsLive(); }
   };
 }
 
@@ -244,6 +273,7 @@ function render() {
   board.append(el("button", {class: "add", onclick: () => openCatalog(R.id)}, "+ Add pedal"));
   board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), "Out"));
   main.append(board);
+  main.append(loopsPanel(R));
   dockRender();
   live();
 }
@@ -466,6 +496,75 @@ function live() {
   }
   if (typeof L.expr === "number" && !expDragging) showExpr(L.expr);
   if (L.last_cc) $("#expCc").textContent = `CC ${S.expr.cc ?? "–"} · last in: ch ${L.last_cc[0] + 1} CC ${L.last_cc[1]} = ${L.last_cc[2]}`;
+}
+
+
+// -------------------------------------------------------------- loop tracks
+const LOOP_LABEL = {empty: "Rec", armed: "Waiting…", recording: "Recording", overdubbing: "Dubbing", playing: "Playing", stopped: "Play"};
+function loopsPanel(R) {
+  const lc = R.loops;
+  const q = el("select", {title: "When presses land", onchange: e => send({type: "loop_cfg", room: R.id, quantize: e.target.value})},
+    [["measure", "On the bar"], ["beat", "On the beat"], ["off", "Right away"]].map(([v, t]) => el("option", {value: v, selected: lc.quantize === v}, t)));
+  const mon = el("button", {class: lc.monitor ? "on" : "", title: "Hear the room while it plays",
+    onclick: () => send({type: "loop_cfg", room: R.id, monitor: !lc.monitor})}, lc.monitor ? "Monitor on" : "Monitor off");
+  const act = (d, t) => send({type: "loop", room: R.id, do: d, track: t || 0});
+  const bar = el("div", {class: "loopbar"},
+    el("h3", {}, "Loop tracks"),
+    el("div", {class: "beats", id: "beats"}),
+    q, mon,
+    el("button", {onclick: () => act("all_start_stop")}, "All start/stop"),
+    el("button", {onclick: () => act("undo_redo_last")}, "Undo last"),
+    el("button", {onclick: () => act("stop_all")}, "Stop all"),
+    el("button", {onclick: () => { if (confirm(`Clear every loop in ${R.name}?`)) act("clear_all"); }}, "Clear all"),
+    el("button", {onclick: () => openFootswitches(R)}, "Footswitches" + (lc.footswitches.length ? ` (${lc.footswitches.length})` : "")));
+  const grid = el("div", {class: "ltracks"});
+  for (let t = 0; t < 6; t++) {
+    const ring = el("div", {}); ring.innerHTML = `<svg class="ring" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="none" stroke="#2a3039" stroke-width="3"/><circle id="lr-${t}" cx="11" cy="11" r="8" fill="none" stroke="var(--ok)" stroke-width="3" stroke-dasharray="0 51" transform="rotate(-90 11 11)"/></svg>`;
+    grid.append(el("div", {class: "ltrack"},
+      el("div", {class: "top"}, el("b", {}, `Track ${t + 1}`), ring),
+      el("button", {class: "recbtn", id: `lb-${t}`, onclick: () => act("rec_play", t)}, "Rec"),
+      el("div", {class: "lrow"},
+        el("button", {id: `ls-${t}`, onclick: () => act("stop_clear", t), title: "Stop; press again to clear"}, "Stop"),
+        el("button", {id: `lu-${t}`, onclick: () => act("undo_redo", t), title: "Undo or redo the last dub"}, "Undo")),
+      el("div", {class: "lmeter"}, el("i", {id: `lm-${t}`})),
+      el("input", {type: "range", min: 0, max: 1.25, step: .01, value: lc.levels[t], title: "Level",
+        oninput: e => send({type: "loop_track", room: R.id, track: t, level: +e.target.value})})));
+  }
+  return el("section", {class: "loops"}, bar, grid);
+}
+function loopsLive() {
+  if (!S) return;
+  const lp = LP[room]; if (!lp) return;
+  const bpm = lp.bpm || 4, beat = Math.floor(lp.beat) % bpm;
+  const b = $("#beats");
+  if (b) { if (b.children.length !== bpm) { b.innerHTML = ""; for (let i = 0; i < bpm; i++) b.append(el("i", {class: i === 0 ? "one" : ""})); }
+    [...b.children].forEach((d, i) => d.classList.toggle("now", i === beat)); }
+  lp.tracks.forEach((tr, t) => {
+    const btn = document.getElementById(`lb-${t}`); if (!btn) return;
+    btn.className = "recbtn " + tr.state + (tr.waiting ? " waiting" : "");
+    btn.textContent = tr.waiting && tr.state !== "armed" ? "Next bar…" : LOOP_LABEL[tr.state] || tr.state;
+    const st = document.getElementById(`ls-${t}`); st.textContent = tr.state === "stopped" ? "Clear" : "Stop"; st.disabled = !tr.has_loop && tr.state !== "recording";
+    const u = document.getElementById(`lu-${t}`); u.textContent = tr.can_redo && !tr.can_undo ? "Redo" : "Undo"; u.disabled = !tr.can_undo && !tr.can_redo;
+    const r = document.getElementById(`lr-${t}`); if (r) { const len = 50.3; r.setAttribute("stroke-dasharray", `${tr.has_loop ? tr.phase * len : 0} ${len}`);
+      r.setAttribute("stroke", tr.state === "recording" ? "var(--bad)" : tr.state === "overdubbing" ? "var(--accent)" : "var(--ok)"); }
+    const m = document.getElementById(`lm-${t}`); if (m) m.style.width = Math.min(100, tr.peak <= 0 ? 0 : (20 * Math.log10(tr.peak) + 60) / 60 * 100) + "%";
+  });
+}
+function openFootswitches(R) {
+  const lc = R.loops;
+  const rows = S.loop_actions.map(a => {
+    const learning = S.learn && S.learn.what === "loop";
+    return el("div", {class: "fsrow"}, el("span", {}, a.label),
+      el("span", {class: "small"}, (lc.footswitches.find(f => f.label === a.label) || {}).cc !== undefined ? `CC ${lc.footswitches.find(f => f.label === a.label).cc}` : ""),
+      el("button", {onclick: () => { send({type: "loop_learn", room: R.id, do: a.do, track: a.track}); toast("Press the footswitch now"); }}, "Learn"));
+  });
+  const set = lc.footswitches.map(f => el("div", {class: "fsrow"}, el("span", {}, f.label), el("span", {class: "small"}, `CC ${f.cc}`),
+    el("button", {onclick: () => { send({type: "loop_forget", room: R.id, cc: f.cc}); closeSheet(); }}, "Remove")));
+  sheet(el("h3", {}, `Footswitches for ${R.name}'s loops`),
+    el("p", {class: "small"}, "Press Learn, then the footswitch. A switch should send a CC of 64 or more when pressed (momentary). Each CC does one job across the studio."),
+    set.length ? el("div", {}, el("h4", {}, "Set up"), set) : null,
+    el("h4", {}, "Give a footswitch a job"), rows,
+    el("p", {}, el("button", {onclick: closeSheet}, "Done")));
 }
 
 // --------------------------------------------------------- expression dock

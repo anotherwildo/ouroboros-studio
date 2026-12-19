@@ -30,6 +30,24 @@ song timeline come next (see the Ouroboros Studio plan).
   patterns, BeatPad's kits (and kits you saved in BeatPad), level, and the room's
   pedals after it. The **Drums** pedal works in any room and in the plugin too.
 
+## Loop tracks
+
+Every room has six loop tracks after its pedalboard: Ouroboros's looper, with
+record, dub, play, stop, clear and undo on each track. Every room follows the
+studio's one clock, so loops in different rooms stay in time. Presses land on
+the next bar, the next beat or right away (**When presses land**), and the dots
+next to **Loop tracks** show the beat.
+
+**Footswitches** gives any MIDI footswitch a loop job: rec/dub/play, stop/clear
+or undo on a track, or all start/stop, undo last, stop all and clear all. The
+switch is read on the audio thread, so a press lands where you played it.
+**Monitor** turns off to hear only the loops.
+
+Loops are saved as you go, in `loops/<room>/` in your library (a WAV per
+track), and come back stopped, ready to play, when the studio starts again.
+They're copied out of the audio thread a small piece at a time, so saving never
+causes a dropout.
+
 ## The pedalboard as a plugin
 
 **Ouroboros Pedalboard** is the same board as a CLAP/VST3 plugin and a

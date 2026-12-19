@@ -42,9 +42,17 @@ pub enum InputSel {
     None,
 }
 
+/// Something that runs after a room's pedals: Ouroboros Studio puts its loop
+/// tracks here. It also sees every MIDI message, on the audio thread.
+pub trait RoomStage: Send {
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], ctx: &Ctx);
+    fn midi(&mut self, _m: &[u8]) {}
+}
+
 pub struct Room {
     pub id: u32,
     slots: Vec<Box<Slot>>,
+    stage: Option<Box<dyn RoomStage>>,
     input: InputSel,
     level: Smooth,
     pan: f32,
@@ -59,6 +67,7 @@ impl Room {
         Box::new(Self {
             id,
             slots: Vec::with_capacity(MAX_SLOTS),
+            stage: None,
             input,
             level: Smooth::new(1.0, sr),
             pan: 0.0,
@@ -123,6 +132,8 @@ pub enum Cmd {
     Switches(Box<Vec<SwitchAssign>>),
     Tempo(f64),
     Master(f32),
+    /// What runs after a room's pedals (its loop tracks), or none.
+    Stage { room: u32, stage: Option<Box<dyn RoomStage>> },
 }
 
 pub enum Msg {
@@ -144,6 +155,7 @@ pub enum Trash {
     Board(Box<Vec<Box<Slot>>>),
     Expr(Box<Vec<ExprAssign>>),
     Switches(Box<Vec<SwitchAssign>>),
+    Stage(Box<dyn RoomStage>),
 }
 
 /// The control thread's end of the engine.
@@ -317,10 +329,23 @@ impl Engine {
             }
             Cmd::Tempo(t) => self.tempo = t.clamp(20.0, 300.0),
             Cmd::Master(v) => self.master.target = v,
+            Cmd::Stage { room, mut stage } => {
+                if let Some(r) = self.room(room) {
+                    std::mem::swap(&mut r.stage, &mut stage);
+                }
+                if let Some(s) = stage {
+                    let _ = self.trash.push(Trash::Stage(s));
+                }
+            }
         }
     }
 
     fn midi(&mut self, m: &[u8]) {
+        for r in self.rooms.iter_mut() {
+            if let Some(st) = r.stage.as_mut() {
+                st.midi(m);
+            }
+        }
         if m.len() < 3 || m[0] & 0xF0 != 0xB0 {
             return;
         }
@@ -491,6 +516,9 @@ impl Engine {
                 if slot.fade == 0.0 {
                     slot.pedal.reset();
                 }
+            }
+            if let Some(st) = room.stage.as_mut() {
+                st.process(bl, br, &ctx);
             }
             let pan = room.pan.clamp(-1.0, 1.0);
             let (pl, pr) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));

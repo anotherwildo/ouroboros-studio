@@ -1,4 +1,4 @@
-//! Ouroboros Studio: the studio around the pedalboard: rooms, presets, the
+//! Ouroboros Studio: the studio around the pedalboard: rooms, their loop tracks (`loops`), presets, the
 //! expression pedal and MIDI learn (`studio`), the audio backends (`backend`)
 //! and the web UI (`web`). The board and pedals are the `ouroboros-pedals` crate.
 pub use ouroboros_pedals::{amp, board, builtin, cab, catalog, delay, drives, dsp, fx, modulation, outboard, pedal, pitch, rack, reverb};
@@ -6,6 +6,7 @@ pub use ouroboros_pedals::{amp, board, builtin, cab, catalog, delay, drives, dsp
 pub use ouroboros_pedals::lv2host;
 
 pub mod backend;
+pub mod loops;
 pub mod midi;
 pub mod studio;
 pub mod web;

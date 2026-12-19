@@ -21,6 +21,9 @@ pub struct RoomState {
     pub pan: f32,
     pub mute: bool,
     pub slots: Vec<SlotState>,
+    /// The room's six loop tracks.
+    #[serde(default)]
+    pub loops: crate::loops::LoopCfg,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -69,6 +72,8 @@ pub struct Session {
 pub enum Learn {
     Expression,
     Switch { room: u32, slot: u32 },
+    /// A footswitch for a loop action in a room.
+    Loop { room: u32, action: crate::loops::LoopAction },
 }
 
 #[derive(Default, Serialize)]
@@ -92,6 +97,7 @@ pub struct Studio {
     pub home: PathBuf,
     remote: Remote,
     tuners: HashMap<(u32, u32), TunerTap>,
+    loops: HashMap<u32, crate::loops::LoopRemote>,
     #[cfg(feature = "lv2")]
     pub lv2: Option<crate::lv2host::Lv2Host>,
     #[cfg(feature = "tae")]
@@ -130,6 +136,7 @@ impl Studio {
             home,
             remote,
             tuners: HashMap::new(),
+            loops: HashMap::new(),
             #[cfg(feature = "lv2")]
             lv2: Some(crate::lv2host::Lv2Host::new(max_block)),
             #[cfg(feature = "tae")]
@@ -238,6 +245,9 @@ impl Studio {
         for r in &s.rooms {
             self.remote.send(Cmd::AddRoom(Room::new(r.id, r.input, self.sr, self.max_block)));
         }
+        for r in &s.rooms {
+            self.start_loops(r.id, &r.loops.clone());
+        }
         self.s = s;
         let ids: Vec<u32> = self.s.rooms.iter().map(|r| r.id).collect();
         for id in ids {
@@ -294,10 +304,29 @@ impl Studio {
 
     pub fn add_room(&mut self, name: &str, input: InputSel) -> u32 {
         let id = self.id();
-        self.s.rooms.push(RoomState { id, name: name.into(), input, level: 1.0, pan: 0.0, mute: false, slots: vec![] });
+        let loops = crate::loops::LoopCfg::default();
+        self.s.rooms.push(RoomState { id, name: name.into(), input, level: 1.0, pan: 0.0, mute: false, slots: vec![], loops: loops.clone() });
         self.remote.send(Cmd::AddRoom(Room::new(id, input, self.sr, self.max_block)));
+        self.start_loops(id, &loops);
         self.changed();
         id
+    }
+
+    /// Give a room its six loop tracks (they run after its pedals).
+    fn start_loops(&mut self, room: u32, cfg: &crate::loops::LoopCfg) {
+        // loops are saved with the session (not in tests or offline renders)
+        let dir = self.autosave.then(|| self.home.join("loops").join(room.to_string()));
+        let (stage, remote) = crate::loops::with_dir(self.sr, self.max_block, cfg, dir);
+        self.remote.send(Cmd::Stage { room, stage: Some(stage) });
+        self.loops.insert(room, remote);
+    }
+
+    fn loop_cfg_changed(&mut self, room: u32) {
+        let Some(cfg) = self.s.rooms.iter().find(|r| r.id == room).map(|r| r.loops.clone()) else { return };
+        if let Some(l) = self.loops.get_mut(&room) {
+            l.configure(&cfg);
+        }
+        self.changed();
     }
 
     // ------------------------------------------------------------- pedals
@@ -537,6 +566,8 @@ impl Studio {
             }
             "remove_room" => {
                 self.s.rooms.retain(|r| r.id != room);
+                self.loops.remove(&room);
+                let _ = std::fs::remove_dir_all(self.home.join("loops").join(room.to_string()));
                 self.s.expr.targets.retain(|t| t.room != room);
                 self.s.switches.retain(|t| t.room != room);
                 self.remote.send(Cmd::RemoveRoom(room));
@@ -585,6 +616,51 @@ impl Studio {
                 self.changed();
             }
             "cancel_learn" => self.learn = None,
+            "loop" => {
+                let t = u("track").unwrap_or(0) as usize;
+                let a = crate::loops::parse_action(&s("do").unwrap_or_default(), t).ok_or("Unknown loop action")?;
+                self.loops.get_mut(&room).ok_or("No such room")?.action(a);
+                return Ok(()); // the state comes back with the live readings
+            }
+            "loop_track" => {
+                let t = (u("track").unwrap_or(0) as usize).min(crate::loops::N - 1);
+                let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
+                let l = self.loops.get_mut(&room).ok_or("No such room")?;
+                if let Some(v) = f("level") {
+                    r.loops.levels[t] = v.clamp(0.0, 1.25);
+                    l.level(t, r.loops.levels[t]);
+                }
+                if let Some(v) = f("pan") {
+                    r.loops.pans[t] = v.clamp(-1.0, 1.0);
+                    l.pan(t, r.loops.pans[t]);
+                }
+                self.changed();
+            }
+            "loop_cfg" => {
+                let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
+                if let Some(q) = s("quantize") {
+                    r.loops.quantize = match q.as_str() {
+                        "off" => crate::loops::Quantize::Off,
+                        "beat" => crate::loops::Quantize::Beat,
+                        _ => crate::loops::Quantize::Measure,
+                    };
+                }
+                if let Some(m) = a.get("monitor").and_then(|v| v.as_bool()) {
+                    r.loops.monitor = m;
+                }
+                self.loop_cfg_changed(room);
+            }
+            "loop_learn" => {
+                let t = u("track").unwrap_or(0) as usize;
+                let action = crate::loops::parse_action(&s("do").unwrap_or_default(), t).ok_or("Unknown loop action")?;
+                self.learn = Some(Learn::Loop { room, action });
+            }
+            "loop_forget" => {
+                let cc = u("cc").unwrap_or(0) as u8;
+                let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
+                r.loops.footswitches.retain(|(c, _)| *c != cc);
+                self.loop_cfg_changed(room);
+            }
             "midi_route" => {
                 let r: crate::midi::MidiRoute = serde_json::from_value(a.get("route").cloned().unwrap_or_default()).map_err(|e| e.to_string())?;
                 match self.s.midi_routes.iter_mut().find(|x| x.id == r.id) {
@@ -688,6 +764,21 @@ impl Studio {
                             self.message = Some(format!("Footswitch CC {cc} now turns that pedal on and off"));
                             changed = true;
                         }
+                        Some(Learn::Loop { room, action }) => {
+                            // one job per CC across the studio
+                            for r in self.s.rooms.iter_mut() {
+                                r.loops.footswitches.retain(|(c, _)| *c != cc);
+                            }
+                            if let Some(r) = self.s.rooms.iter_mut().find(|r| r.id == room) {
+                                r.loops.footswitches.push((cc, action));
+                                self.message = Some(format!("Footswitch CC {cc}: {} in {}", action.label(), r.name));
+                            }
+                            let ids: Vec<u32> = self.s.rooms.iter().map(|r| r.id).collect();
+                            for id in ids {
+                                self.loop_cfg_changed(id);
+                            }
+                            changed = true;
+                        }
                         None => {}
                     }
                 }
@@ -710,6 +801,9 @@ impl Studio {
             }
         }
         self.live.tuners = readings;
+        for l in self.loops.values_mut() {
+            l.poll();
+        }
         if changed {
             self.changed();
         }
@@ -732,7 +826,14 @@ impl Studio {
                         json!({"id": s.id, "kind": s.kind, "name": s.name, "file": s.file, "on": s.on, "specs": s.specs, "values": values, "note": s.note})
                     })
                     .collect();
-                json!({"id": r.id, "name": r.name, "input": r.input, "level": r.level, "pan": r.pan, "mute": r.mute, "slots": slots})
+                let fs: Vec<Value> = r.loops.footswitches.iter().map(|(cc, a)| json!({"cc": cc, "label": a.label()})).collect();
+                let q = match r.loops.quantize {
+                    crate::loops::Quantize::Off => "off",
+                    crate::loops::Quantize::Beat => "beat",
+                    crate::loops::Quantize::Measure => "measure",
+                };
+                let loops = json!({"quantize": q, "monitor": r.loops.monitor, "levels": r.loops.levels, "pans": r.loops.pans, "footswitches": fs});
+                json!({"id": r.id, "name": r.name, "input": r.input, "level": r.level, "pan": r.pan, "mute": r.mute, "slots": slots, "loops": loops})
             })
             .collect();
         let catalog: Vec<Entry> = catalog::entries();
@@ -758,6 +859,7 @@ impl Studio {
                 "home": self.home,
             },
             "learn": self.learn,
+            "loop_actions": crate::loops::learnable(),
             "midi": {
                 "routes": self.s.midi_routes,
                 "outs": self.s.midi_outs,
@@ -770,6 +872,7 @@ impl Studio {
     }
 
     pub fn live_json(&self) -> Value {
-        json!({"live": self.live})
+        let loops: BTreeMap<String, Value> = self.loops.iter().map(|(id, l)| (id.to_string(), l.json())).collect();
+        json!({"live": self.live, "loops": loops})
     }
 }
