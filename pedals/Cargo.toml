@@ -1,0 +1,25 @@
+[package]
+name = "ouroboros-pedals"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Ouroboros Studio's pedalboard: the real-time board engine and every pedal (drives, modulation, pitch, delays, reverbs, rack gear, NAM amps, IR cabs, outboard inserts). Pure Rust; shared by the studio, the pedalboard plugin, and Mac/iOS versions."
+repository = "https://github.com/anotherwildo/ouroboros-studio"
+
+[features]
+default = []
+# Host LV2 plugins as pedals (needs lilv; Linux, or macOS with lilv from Homebrew)
+lv2 = ["dep:livi"]
+# The TAE pedal's controls (tae-core's parameter table; no MIDI I/O here)
+tae = ["dep:tae-core"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rtrb = "0.3"
+rustfft = "6"
+hound = "3.5"
+nam-rs = "0.5"
+ouroboros-engine = { git = "https://github.com/anotherwildo/ouroboros", branch = "main" }
+livi = { version = "0.9", optional = true }
+tae-core = { git = "https://github.com/anotherwildo/tae-control", default-features = false, optional = true }

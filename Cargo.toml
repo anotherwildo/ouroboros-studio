@@ -1,0 +1,33 @@
+[package]
+name = "ouroboros-studio"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Ouroboros Studio: a looper-first studio engine with per-room pedalboards, controlled from a browser"
+
+[workspace]
+members = ["pedals"]
+resolver = "2"
+
+[features]
+default = ["jack", "lv2", "tae"]
+jack = ["dep:jack"]
+lv2 = ["ouroboros-pedals/lv2"]
+tae = ["ouroboros-pedals/tae", "dep:tae-core"]
+
+[dependencies]
+ouroboros-pedals = { path = "pedals" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rtrb = "0.3"
+hound = "3.5"
+axum = { version = "0.7", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+futures-util = "0.3"
+parking_lot = "0.12"
+jack = { version = "0.13", optional = true }
+tae-core = { git = "https://github.com/anotherwildo/tae-control", optional = true }  # with ALSA: the TAE pedal's MIDI link
+
+[profile.release]
+lto = "thin"
+strip = "symbols"

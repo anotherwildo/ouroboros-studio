@@ -1,0 +1,117 @@
+# Ouroboros Studio
+
+The studio version of [Ouroboros](https://github.com/anotherwildo/ouroboros): a
+looper-first studio with a room for each instrument and a pedalboard in every
+room. The engine runs on Chunk (natively or in a container) and you play it
+from a browser on any device, from your footswitches and from an expression
+pedal.
+
+This first release is the **pedalboard**. Looping in the rooms, scenes and the
+song timeline come next (see the Ouroboros Studio plan).
+
+![The Guitar room's pedalboard](docs/screenshot-board.png)
+
+## The pedalboard
+
+- **Drag pedals** into any order by their grip (⠿). Works with a mouse or a finger.
+- **Stomp** the footswitch to bypass; switching crossfades, so it never clicks.
+- **Knobs**: drag up and down (Shift for fine), scroll, double-click for the default.
+  The ⋯ button opens every control, the pedal's presets and its footswitch.
+- **Presets**: save the whole board, or one pedal's settings. Board presets load
+  into any room.
+- **Expression pedal**: put any number of controls from any room on it, each with
+  its own heel and toe positions. Learn its MIDI CC, or move the on-screen pedal.
+  Volume, wah and pitch-bend pedals go on it automatically.
+- **Footswitches**: any pedal can be learnt to a MIDI CC from any controller (64–127 on, 0–63 off).
+- **Rooms**: Guitar, Bass, Keys and Vocals to start, each with its own input
+  (In 1–4 or a stereo pair), level, mute and board. Add more with +.
+
+## Pedals
+
+| Group | Pedals |
+|---|---|
+| Utility | Tuner (mutes while tuning), volume |
+| Dynamics | Noise gate, compressor |
+| Drive | Overdrive, fuzz, and ten circuits: Triangle Sustainer (Big Muff), Fuzz Station (BOSS FZ, with octave), Orange Box (DS-1), Rodent (RAT, with clipping-diode choice), Green Drive (Tube Screamer), Dawn Bloom (Morning Glory), Delta Drive (Riverside), MOSFET Distortion (Mostortion), Natural Drive (ODR-1), Gilded Drive (Klon) |
+| Filter | Parametric EQ, wah (classic, British, wide, bass voicings), envelope filter |
+| Pitch | Pitch shifter, pitch bend (whammy), harmonizer (two in-key voices), octaver, detune/doubler |
+| Modulation | Chorus, dimension chorus, flanger, through-zero flanger, phaser (4–12 stages), uni-vibe, vibrato, tremolo, harmonic tremolo, rotary speaker, auto-pan, ring modulator; all tempo-syncable with six wave shapes |
+| Delay | Rack 83 (SDE-3000 style), Bucket Brigade (Brigadier style) |
+| Reverb | Starfield (NightSky style: shimmer, resonant filter, freeze), Event Horizon (Blackhole style: gravity, reverse swell, feedback, freeze) |
+| Rack | Rack compressor (FET, opto, VCA bus, vari-mu, multiband), dimension rack (four buttons) |
+| Amp & cab | NAM captures (.nam) and cabinet IRs (.wav); upload them from the browser |
+| Real gear | The Tube Amp Expander (TAE Control's controls, via `tae-core`), and **outboard inserts** through your interface |
+| Plugins | Any LV2 effect installed on Chunk (Guitarix, Dragonfly, x42, Calf …) |
+| Ouroboros FX | The looper's 18 effects |
+
+Names are original; the circuit each one follows is in its description.
+
+### Outboard inserts
+
+Four stereo inserts: `insertN_send_L/R` go to interface outputs, and
+`insertN_return_L/R` come back from inputs. Put an **Outboard insert** pedal on
+the board, wire the ports in qpwgraph, then press **Measure round trip** and
+**Use it**: the dry signal is delayed by the measured time so blends stay in phase.
+
+## Run it
+
+```sh
+cargo build --release
+./target/release/ouroboros-studio            # PipeWire/JACK, UI on http://localhost:7878
+./target/release/ouroboros-studio --demo     # no audio device: a built-in player strums into the rooms
+./target/release/ouroboros-studio render "My board" in.wav out.wav   # run a board preset over a file
+```
+
+Options: `--port 7878`, `--bind 0.0.0.0`, `--home DIR`, `--no-autoconnect`.
+Build needs `jack-audio-connection-kit-devel lilv-devel alsa-lib-devel` on Fedora
+(`libjack-jackd2-dev liblilv-dev libasound2-dev` on Debian).
+
+### In a container
+
+```sh
+export UID GID=$(id -g)
+docker compose up -d
+```
+
+`compose.yml` runs as your user, shares your PipeWire socket, `/dev/snd` (MIDI
+and the TAE), your LV2 folder and `~/Music/Ouroboros Studio`, with real-time
+priority. The same file works on Fedora and Arch (on Arch, change the LV2 path
+to `/usr/lib/lv2`).
+
+## Your library
+
+`~/Music/Ouroboros Studio/`: `nam/` captures, `irs/` cabinet IRs,
+`presets/boards/`, `presets/pedals/`, and `session.json` (saved as you go).
+
+## Inside, and how it stays in step with the other apps
+
+- **`pedals/`** is the `ouroboros-pedals` crate: the real-time board engine
+  (rooms, slots, expression, footswitches, changed only through a lock-free
+  command queue) and every pedal. It's pure Rust with no audio-device, web or
+  OS-specific code, so the studio, the pedalboard plugin and Mac or iOS
+  versions all run it. LV2 hosting and the TAE pedal's controls are optional
+  features.
+- **`src/`** is the studio: `studio.rs` (rooms, presets, expression, MIDI learn),
+  `backend.rs` (PipeWire/JACK and the demo player), `web.rs` and `web/index.html`.
+
+The studio uses each app's own engine instead of copies:
+
+| Crate | From | Used for |
+|---|---|---|
+| `ouroboros-engine` | [ouroboros](https://github.com/anotherwildo/ouroboros) | Ouroboros's effects (the looper rooms next) |
+| `beatpad-core` | [beatpad](https://github.com/anotherwildo/beatpad) | through ouroboros-engine; the Drums room next |
+| `tae-core` | [tae-control](https://github.com/anotherwildo/tae-control) | the TAE pedal |
+| `midi-bridge-core` | [midi-bridge](https://github.com/anotherwildo/midi-bridge) | the MIDI routing page (next) |
+
+Each app keeps releasing on its own. The **Update shared crates** workflow
+checks those repos every day (or when you run it from the Actions tab) and
+opens a pull request here when one has changed, so improvements reach the
+studio without copying code.
+
+`cargo test --release` covers the DSP (tuner pitch, EQ, convolution against
+direct convolution, NAM, reverb decay and freeze, delay timing and tempo sync,
+compressor styles, drives, pitch shifting and diatonic harmony, modulation),
+LV2 hosting, outboard latency measurement, and the engine (reorder, bypass,
+expression and footswitches).
+
+GPL-3.0-or-later, like Ouroboros.

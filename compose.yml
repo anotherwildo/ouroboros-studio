@@ -1,0 +1,29 @@
+# docker compose up -d   (run as your own user so it can use your PipeWire session)
+# Set UID/GID first if your shell doesn't:  export UID GID=$(id -g)
+services:
+  studio:
+    image: ghcr.io/anotherwildo/ouroboros-studio:latest
+    build: .
+    container_name: ouroboros-studio
+    restart: unless-stopped
+    user: "${UID:-1000}:${GID:-1000}"
+    # host networking: the web UI on :7878 for every device on your network
+    network_mode: host
+    environment:
+      XDG_RUNTIME_DIR: /run/user/${UID:-1000}
+      PIPEWIRE_RUNTIME_DIR: /run/user/${UID:-1000}
+      # TAE_DEMO: "1"    # try the TAE pedal without the unit
+    volumes:
+      - /run/user/${UID:-1000}/pipewire-0:/run/user/${UID:-1000}/pipewire-0
+      - ${HOME}/Music/Ouroboros Studio:/data
+      # your installed LV2 plugins (Fedora: /usr/lib64/lv2, Arch: /usr/lib/lv2)
+      - /usr/lib64/lv2:/host-lv2:ro
+    devices:
+      - /dev/snd:/dev/snd        # MIDI controllers, footswitches, the expression pedal and the TAE
+    group_add:
+      - audio
+    cap_add:
+      - SYS_NICE
+    ulimits:
+      rtprio: 95
+      memlock: -1

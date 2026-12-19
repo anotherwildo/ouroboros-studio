@@ -1,0 +1,540 @@
+//! The audio side of the studio: rooms, each with a pedalboard, run on the
+//! real-time thread. The control thread changes it only through `Cmd`s on a
+//! lock-free queue and gets readings back as `Msg`s; anything removed goes back
+//! as `Trash` so it's freed off the audio thread. The same `Engine` runs inside
+//! the CLAP/VST3 plugin with one room.
+
+use crate::dsp::Smooth;
+use crate::pedal::{Ctx, Inserts, ParamSpec, Pedal, Reading};
+use rtrb::{Consumer, Producer, RingBuffer};
+
+pub const MAX_SLOTS: usize = 64;
+pub const MAX_ROOMS: usize = 16;
+
+pub struct Slot {
+    pub id: u32,
+    on: bool,
+    fade: f32,
+    pedal: Box<dyn Pedal>,
+    dry: [Vec<f32>; 2],
+}
+
+impl Slot {
+    pub fn new(id: u32, on: bool, pedal: Box<dyn Pedal>, max_block: usize) -> Box<Self> {
+        Box::new(Self { id, on, fade: if on { 1.0 } else { 0.0 }, pedal, dry: [vec![0.0; max_block], vec![0.0; max_block]] })
+    }
+    pub fn pedal_mut(&mut self) -> &mut dyn Pedal {
+        self.pedal.as_mut()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "input", rename_all = "snake_case")]
+pub enum InputSel {
+    /// One interface input, copied to both sides.
+    Mono(usize),
+    /// Two inputs starting here (1+2, 3+4).
+    Stereo(usize),
+    /// No input (a drum room fed internally, later).
+    None,
+}
+
+pub struct Room {
+    pub id: u32,
+    slots: Vec<Box<Slot>>,
+    input: InputSel,
+    level: Smooth,
+    pan: f32,
+    mute: bool,
+    buf: [Vec<f32>; 2],
+    peak_in: f32,
+    peak_out: f32,
+}
+
+impl Room {
+    pub fn new(id: u32, input: InputSel, sr: f32, max_block: usize) -> Box<Self> {
+        Box::new(Self {
+            id,
+            slots: Vec::with_capacity(MAX_SLOTS),
+            input,
+            level: Smooth::new(1.0, sr),
+            pan: 0.0,
+            mute: false,
+            buf: [vec![0.0; max_block], vec![0.0; max_block]],
+            peak_in: 0.0,
+            peak_out: 0.0,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ExprAssign {
+    pub room: u32,
+    pub slot: u32,
+    pub param: usize,
+    /// Heel and toe, as 0..1 of the control's range.
+    pub heel: f32,
+    pub toe: f32,
+    pub spec: ParamSpec,
+    last: f32,
+}
+
+impl ExprAssign {
+    pub fn new(room: u32, slot: u32, param: usize, heel: f32, toe: f32, spec: ParamSpec) -> Self {
+        Self { room, slot, param, heel, toe, spec, last: f32::NAN }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SwitchAssign {
+    pub cc: u8,
+    pub room: u32,
+    pub slot: u32,
+}
+
+pub enum Cmd {
+    AddRoom(Box<Room>),
+    RemoveRoom(u32),
+    RoomCfg { room: u32, input: InputSel, level: f32, pan: f32, mute: bool },
+    Insert { room: u32, at: usize, slot: Box<Slot> },
+    Remove { room: u32, id: u32 },
+    /// Swap a slot's pedal for a new one (a different capture, IR or plugin), keeping its place.
+    Replace { room: u32, slot: Box<Slot> },
+    Move { room: u32, id: u32, to: usize },
+    SetOn { room: u32, id: u32, on: bool },
+    Set { room: u32, id: u32, index: usize, value: f32 },
+    ReplaceBoard { room: u32, slots: Box<Vec<Box<Slot>>> },
+    Expr(Box<Vec<ExprAssign>>),
+    ExprCc(Option<u8>),
+    ExprValue(f32),
+    Switches(Box<Vec<SwitchAssign>>),
+    Tempo(f64),
+    Master(f32),
+}
+
+pub enum Msg {
+    Reading { room: u32, id: u32, reading: Reading },
+    Meter { room: u32, input: f32, output: f32 },
+    Master { left: f32, right: f32 },
+    /// A control moved by the expression pedal.
+    Param { room: u32, id: u32, index: usize, value: f32 },
+    /// A pedal switched by a MIDI footswitch.
+    On { room: u32, id: u32, on: bool },
+    /// Any CC that came in (for MIDI learn).
+    Cc { channel: u8, cc: u8, value: u8 },
+    Expr(f32),
+}
+
+pub enum Trash {
+    Slot(Box<Slot>),
+    Room(Box<Room>),
+    Board(Box<Vec<Box<Slot>>>),
+    Expr(Box<Vec<ExprAssign>>),
+    Switches(Box<Vec<SwitchAssign>>),
+}
+
+/// The control thread's end of the engine.
+pub struct Remote {
+    pub tx: Producer<Cmd>,
+    pub rx: Consumer<Msg>,
+    pub trash: Consumer<Trash>,
+}
+
+impl Remote {
+    pub fn send(&mut self, c: Cmd) {
+        // The queue is large; if the audio thread has stalled, drop the command rather than block.
+        if self.tx.push(c).is_err() {
+            eprintln!("audio command queue is full");
+        }
+    }
+    /// Free whatever the audio thread handed back.
+    pub fn empty_trash(&mut self) {
+        while self.trash.pop().is_ok() {}
+    }
+}
+
+pub struct Engine {
+    pub sr: f32,
+    pub max_block: usize,
+    rooms: Vec<Box<Room>>,
+    rx: Consumer<Cmd>,
+    tx: Producer<Msg>,
+    trash: Producer<Trash>,
+    expr: Box<Vec<ExprAssign>>,
+    expr_cc: Option<u8>,
+    expr_val: f32,
+    expr_dirty: bool,
+    switches: Box<Vec<SwitchAssign>>,
+    tempo: f64,
+    beat: f64,
+    master: Smooth,
+    since_report: usize,
+    peak_master: [f32; 2],
+}
+
+impl Engine {
+    pub fn new(sr: f32, max_block: usize) -> (Self, Remote) {
+        let (ctx, crx) = RingBuffer::new(1024);
+        let (mtx, mrx) = RingBuffer::new(8192);
+        let (ttx, trx) = RingBuffer::new(1024);
+        let e = Self {
+            sr,
+            max_block,
+            rooms: Vec::with_capacity(MAX_ROOMS),
+            rx: crx,
+            tx: mtx,
+            trash: ttx,
+            expr: Box::new(Vec::new()),
+            expr_cc: Some(11),
+            expr_val: 0.0,
+            expr_dirty: false,
+            switches: Box::new(Vec::new()),
+            tempo: 120.0,
+            beat: 0.0,
+            master: Smooth::new(1.0, sr),
+            since_report: 0,
+            peak_master: [0.0; 2],
+        };
+        (e, Remote { tx: ctx, rx: mrx, trash: trx })
+    }
+
+    fn room(&mut self, id: u32) -> Option<&mut Box<Room>> {
+        self.rooms.iter_mut().find(|r| r.id == id)
+    }
+
+    fn apply(&mut self, c: Cmd) {
+        match c {
+            Cmd::AddRoom(r) => {
+                if self.rooms.len() < MAX_ROOMS {
+                    self.rooms.push(r);
+                } else {
+                    let _ = self.trash.push(Trash::Room(r));
+                }
+            }
+            Cmd::RemoveRoom(id) => {
+                if let Some(i) = self.rooms.iter().position(|r| r.id == id) {
+                    let r = self.rooms.remove(i);
+                    let _ = self.trash.push(Trash::Room(r));
+                }
+            }
+            Cmd::RoomCfg { room, input, level, pan, mute } => {
+                if let Some(r) = self.room(room) {
+                    r.input = input;
+                    r.level.target = level;
+                    r.pan = pan;
+                    r.mute = mute;
+                }
+            }
+            Cmd::Insert { room, at, slot } => {
+                let mut slot = Some(slot);
+                if let Some(r) = self.room(room) {
+                    if r.slots.len() < MAX_SLOTS {
+                        let at = at.min(r.slots.len());
+                        r.slots.insert(at, slot.take().unwrap());
+                    }
+                }
+                if let Some(s) = slot {
+                    let _ = self.trash.push(Trash::Slot(s));
+                }
+            }
+            Cmd::Remove { room, id } => {
+                let mut out = None;
+                if let Some(r) = self.room(room) {
+                    if let Some(i) = r.slots.iter().position(|s| s.id == id) {
+                        out = Some(r.slots.remove(i));
+                    }
+                }
+                if let Some(s) = out {
+                    let _ = self.trash.push(Trash::Slot(s));
+                }
+            }
+            Cmd::Replace { room, slot } => {
+                let mut slot = Some(slot);
+                let mut old = None;
+                if let Some(r) = self.room(room) {
+                    let id = slot.as_ref().unwrap().id;
+                    if let Some(i) = r.slots.iter().position(|s| s.id == id) {
+                        old = Some(std::mem::replace(&mut r.slots[i], slot.take().unwrap()));
+                    }
+                }
+                for s in [slot, old].into_iter().flatten() {
+                    let _ = self.trash.push(Trash::Slot(s));
+                }
+            }
+            Cmd::Move { room, id, to } => {
+                if let Some(r) = self.room(room) {
+                    if let Some(i) = r.slots.iter().position(|s| s.id == id) {
+                        let s = r.slots.remove(i);
+                        let to = to.min(r.slots.len());
+                        r.slots.insert(to, s);
+                    }
+                }
+            }
+            Cmd::SetOn { room, id, on } => {
+                if let Some(r) = self.room(room) {
+                    if let Some(s) = r.slots.iter_mut().find(|s| s.id == id) {
+                        s.on = on;
+                    }
+                }
+            }
+            Cmd::Set { room, id, index, value } => {
+                if let Some(r) = self.room(room) {
+                    if let Some(s) = r.slots.iter_mut().find(|s| s.id == id) {
+                        s.pedal.set(index, value);
+                    }
+                }
+            }
+            Cmd::ReplaceBoard { room, mut slots } => {
+                if let Some(r) = self.room(room) {
+                    std::mem::swap(&mut r.slots, &mut *slots);
+                }
+                let _ = self.trash.push(Trash::Board(slots));
+            }
+            Cmd::Expr(mut e) => {
+                std::mem::swap(&mut self.expr, &mut e);
+                self.expr_dirty = true;
+                let _ = self.trash.push(Trash::Expr(e));
+            }
+            Cmd::ExprCc(cc) => self.expr_cc = cc,
+            Cmd::ExprValue(v) => {
+                self.expr_val = v.clamp(0.0, 1.0);
+                self.expr_dirty = true;
+            }
+            Cmd::Switches(mut s) => {
+                std::mem::swap(&mut self.switches, &mut s);
+                let _ = self.trash.push(Trash::Switches(s));
+            }
+            Cmd::Tempo(t) => self.tempo = t.clamp(20.0, 300.0),
+            Cmd::Master(v) => self.master.target = v,
+        }
+    }
+
+    fn midi(&mut self, m: &[u8]) {
+        if m.len() < 3 || m[0] & 0xF0 != 0xB0 {
+            return;
+        }
+        let (ch, cc, val) = (m[0] & 0x0F, m[1], m[2]);
+        let _ = self.tx.push(Msg::Cc { channel: ch, cc, value: val });
+        if Some(cc) == self.expr_cc {
+            self.expr_val = val as f32 / 127.0;
+            self.expr_dirty = true;
+        }
+        for i in 0..self.switches.len() {
+            let sw = self.switches[i];
+            if sw.cc == cc {
+                let on = val >= 64;
+                if let Some(r) = self.rooms.iter_mut().find(|r| r.id == sw.room) {
+                    if let Some(s) = r.slots.iter_mut().find(|s| s.id == sw.slot) {
+                        s.on = on;
+                        let _ = self.tx.push(Msg::On { room: sw.room, id: sw.slot, on });
+                    }
+                }
+            }
+        }
+    }
+
+    fn run_expression(&mut self) {
+        if !self.expr_dirty {
+            return;
+        }
+        self.expr_dirty = false;
+        let e = self.expr_val;
+        let _ = self.tx.push(Msg::Expr(e));
+        for a in self.expr.iter_mut() {
+            let v = a.spec.from_unit(a.heel + (a.toe - a.heel) * e);
+            if v == a.last {
+                continue;
+            }
+            a.last = v;
+            if let Some(r) = self.rooms.iter_mut().find(|r| r.id == a.room) {
+                if let Some(s) = r.slots.iter_mut().find(|s| s.id == a.slot) {
+                    s.pedal.set(a.param, v);
+                    let _ = self.tx.push(Msg::Param { room: a.room, id: a.slot, index: a.param, value: v });
+                }
+            }
+        }
+    }
+
+    /// Process one block. `inputs` are the interface inputs; MIDI messages are raw bytes.
+    pub fn process<'a>(&mut self, inputs: &[&[f32]], out_l: &mut [f32], out_r: &mut [f32], midi: impl Iterator<Item = &'a [u8]>, inserts: *mut Inserts) {
+        while let Ok(c) = self.rx.pop() {
+            self.apply(c);
+        }
+        for m in midi {
+            self.midi(m);
+        }
+        self.run_expression();
+        let n = out_l.len().min(self.max_block);
+        out_l[..n].fill(0.0);
+        out_r[..n].fill(0.0);
+        if !inserts.is_null() {
+            // outboard pedals add into the sends, so start each block silent
+            let io = unsafe { &mut *inserts };
+            io.used = [false; crate::pedal::INSERTS];
+            for k in 0..crate::pedal::INSERTS {
+                io.send[k][0][..n].fill(0.0);
+                io.send[k][1][..n].fill(0.0);
+            }
+        }
+        let ctx = Ctx { sr: self.sr, tempo: self.tempo, beat: self.beat, inserts };
+        let fade_step = n as f32 / (0.006 * self.sr);
+        for room in self.rooms.iter_mut() {
+            let [bl, br] = &mut room.buf;
+            let (bl, br) = (&mut bl[..n], &mut br[..n]);
+            let get = |i: usize| inputs.get(i).map(|b| &b[..n]);
+            match room.input {
+                InputSel::Mono(i) => match get(i) {
+                    Some(x) => {
+                        bl.copy_from_slice(x);
+                        br.copy_from_slice(x);
+                    }
+                    None => {
+                        bl.fill(0.0);
+                        br.fill(0.0);
+                    }
+                },
+                InputSel::Stereo(i) => match (get(i), get(i + 1)) {
+                    (Some(a), Some(b)) => {
+                        bl.copy_from_slice(a);
+                        br.copy_from_slice(b);
+                    }
+                    (Some(a), None) => {
+                        bl.copy_from_slice(a);
+                        br.copy_from_slice(a);
+                    }
+                    _ => {
+                        bl.fill(0.0);
+                        br.fill(0.0);
+                    }
+                },
+                InputSel::None => {
+                    bl.fill(0.0);
+                    br.fill(0.0);
+                }
+            }
+            room.peak_in = room.peak_in.max(bl.iter().chain(br.iter()).fold(0.0f32, |m, v| m.max(v.abs())));
+            for slot in room.slots.iter_mut() {
+                let target = if slot.on { 1.0 } else { 0.0 };
+                if slot.fade == 0.0 && target == 0.0 {
+                    continue; // fully bypassed: skip it
+                }
+                if slot.fade == 1.0 && target == 1.0 {
+                    slot.pedal.process(bl, br, &ctx);
+                    continue;
+                }
+                // switching: crossfade dry and wet so it never clicks
+                slot.dry[0][..n].copy_from_slice(bl);
+                slot.dry[1][..n].copy_from_slice(br);
+                slot.pedal.process(bl, br, &ctx);
+                let start = slot.fade;
+                let end = if target > start { (start + fade_step).min(1.0) } else { (start - fade_step).max(0.0) };
+                for i in 0..n {
+                    let w = start + (end - start) * (i as f32 / n as f32);
+                    bl[i] = slot.dry[0][i] * (1.0 - w) + bl[i] * w;
+                    br[i] = slot.dry[1][i] * (1.0 - w) + br[i] * w;
+                }
+                slot.fade = end;
+                if slot.fade == 0.0 {
+                    slot.pedal.reset();
+                }
+            }
+            let pan = room.pan.clamp(-1.0, 1.0);
+            let (pl, pr) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
+            let mut peak: f32 = 0.0;
+            for i in 0..n {
+                let g = room.level.next() * if room.mute { 0.0 } else { 1.0 };
+                let (a, b) = (bl[i] * g * pl, br[i] * g * pr);
+                peak = peak.max(a.abs()).max(b.abs());
+                out_l[i] += a;
+                out_r[i] += b;
+            }
+            room.peak_out = room.peak_out.max(peak);
+        }
+        for i in 0..n {
+            let g = self.master.next();
+            out_l[i] *= g;
+            out_r[i] *= g;
+            self.peak_master[0] = self.peak_master[0].max(out_l[i].abs());
+            self.peak_master[1] = self.peak_master[1].max(out_r[i].abs());
+        }
+        self.beat += n as f64 * self.tempo / 60.0 / self.sr as f64;
+        self.since_report += n;
+        if self.since_report as f32 > self.sr / 30.0 {
+            self.since_report = 0;
+            for room in self.rooms.iter_mut() {
+                let _ = self.tx.push(Msg::Meter { room: room.id, input: room.peak_in, output: room.peak_out });
+                room.peak_in = 0.0;
+                room.peak_out = 0.0;
+                for s in room.slots.iter() {
+                    let _ = self.tx.push(Msg::Reading { room: room.id, id: s.id, reading: s.pedal.reading() });
+                }
+            }
+            let _ = self.tx.push(Msg::Master { left: self.peak_master[0], right: self.peak_master[1] });
+            self.peak_master = [0.0; 2];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtin::{Overdrive, Volume};
+
+    fn run(e: &mut Engine, x: &[f32]) -> Vec<f32> {
+        let mut l = vec![0.0; x.len()];
+        let mut r = vec![0.0; x.len()];
+        e.process(&[x], &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
+        l
+    }
+
+    #[test]
+    fn reorder_bypass_and_expression() {
+        let sr = 48000.0;
+        let (mut e, mut remote) = Engine::new(sr, 256);
+        remote.send(Cmd::AddRoom(Room::new(1, InputSel::Mono(0), sr, 256)));
+        remote.send(Cmd::Insert { room: 1, at: 0, slot: Slot::new(10, true, Box::new(Volume::new(sr)), 256) });
+        remote.send(Cmd::Insert { room: 1, at: 1, slot: Slot::new(11, true, Box::new(Overdrive::new(sr)), 256) });
+        let x: Vec<f32> = (0..256).map(|i| (i as f32 * 0.2).sin() * 0.25).collect();
+        for _ in 0..50 {
+            run(&mut e, &x);
+        }
+        // expression pedal on the volume's position: heel = silent
+        let spec = Volume::specs()[0].clone();
+        remote.send(Cmd::Expr(Box::new(vec![ExprAssign::new(1, 10, 0, 0.0, 1.0, spec)])));
+        remote.send(Cmd::ExprValue(0.0));
+        for _ in 0..100 {
+            run(&mut e, &x);
+        }
+        let quiet = run(&mut e, &x);
+        assert!(quiet.iter().all(|v| v.abs() < 1e-3), "volume at heel should be silent: {}", quiet[100]);
+        // a footswitch on CC 80 bypasses the volume pedal
+        remote.send(Cmd::Switches(Box::new(vec![SwitchAssign { cc: 80, room: 1, slot: 10 }])));
+        run(&mut e, &x);
+        let off = [0xB0u8, 80, 0];
+        let mut l = vec![0.0; 256];
+        let mut r = vec![0.0; 256];
+        e.process(&[&x], &mut l, &mut r, std::iter::once(&off[..]), std::ptr::null_mut());
+        for _ in 0..20 {
+            run(&mut e, &x);
+        }
+        let loud = run(&mut e, &x);
+        assert!(loud.iter().any(|v| v.abs() > 0.05), "bypassed volume should pass signal");
+        // move the overdrive first and remove the volume
+        remote.send(Cmd::Move { room: 1, id: 11, to: 0 });
+        remote.send(Cmd::Remove { room: 1, id: 10 });
+        run(&mut e, &x);
+        assert_eq!(e.rooms[0].slots.iter().map(|s| s.id).collect::<Vec<_>>(), vec![11]);
+        let mut freed = 0;
+        while remote.trash.pop().is_ok() {
+            freed += 1;
+        }
+        assert!(freed >= 1);
+        let mut got_param = false;
+        while let Ok(m) = remote.rx.pop() {
+            if let Msg::Param { id: 10, .. } = m {
+                got_param = true;
+            }
+        }
+        assert!(got_param);
+    }
+}

@@ -1,0 +1,23 @@
+//! Ouroboros Studio's pedalboard, with no audio-device, web or OS-specific
+//! code: the real-time board engine (`board`) and every pedal. The studio, the
+//! pedalboard plugin, and Mac or iOS versions all run this same crate.
+//! Ouroboros's 18 effects come from `ouroboros-engine`, so they stay in step
+//! with the looper.
+pub use ouroboros_engine::fx;
+
+pub mod amp;
+pub mod board;
+pub mod builtin;
+pub mod cab;
+pub mod catalog;
+pub mod delay;
+pub mod drives;
+pub mod dsp;
+#[cfg(feature = "lv2")]
+pub mod lv2host;
+pub mod modulation;
+pub mod outboard;
+pub mod pedal;
+pub mod pitch;
+pub mod rack;
+pub mod reverb;

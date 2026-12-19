@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ouroboros Studio</title>
+<style>
+:root{
+  --bg:#0f1114; --panel:#171a1f; --panel2:#1e2229; --line:#2a3039; --ink:#e8eaee; --dim:#9aa3af; --faint:#6b7480;
+  --accent:#e6a23c; --ok:#4cc38a; --bad:#e5534b; --led:#ff4d3d; --cable:#c9a86a;
+  --r:12px; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);height:100%}
+body{display:flex;flex-direction:column;-webkit-tap-highlight-color:transparent}
+button,select,input{font:inherit;color:inherit}
+button{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
+button:hover{border-color:#3a424e}
+button.primary{background:var(--accent);color:#1a1205;border-color:var(--accent);font-weight:600}
+button.on{background:#2b2312;border-color:var(--accent);color:var(--accent)}
+select,input[type=text],input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
+.brand{font-weight:700;letter-spacing:.02em;display:flex;align-items:center;gap:8px}
+.brand svg{width:22px;height:22px}
+.tabs{display:flex;gap:4px;flex-wrap:wrap}
+.tab{border-radius:999px;padding:5px 12px}
+.tab.sel{background:var(--ink);color:#111;border-color:var(--ink)}
+.spacer{flex:1}
+.meter{width:70px;height:8px;background:#000;border-radius:4px;overflow:hidden;display:inline-block;vertical-align:middle}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok) 0 70%,var(--accent) 70% 88%,var(--bad) 88%)}
+.small{font-size:12px;color:var(--dim)}
+main{flex:1;overflow:auto;padding:16px 16px 180px}
+.roombar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.roombar h2{margin:0 8px 0 0;font-size:20px}
+.board{position:relative;display:flex;flex-wrap:wrap;gap:22px 26px;align-items:flex-start;padding:22px;border-radius:16px;
+  background:repeating-linear-gradient(90deg,#15181c 0 38px,#121418 38px 40px);border:1px solid var(--line);min-height:300px}
+.jack{align-self:center;display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--dim);font-size:12px;width:56px}
+.jack .plug{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ddd,#666 60%,#222);box-shadow:0 0 0 3px #222}
+.pedal{position:relative;width:196px;border-radius:14px;padding:12px 12px 10px;color:#fff;
+  box-shadow:0 10px 24px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.18),inset 0 -2px 0 rgba(0,0,0,.35);
+  user-select:none;touch-action:none;transition:transform .12s}
+.pedal::after{content:"";position:absolute;top:50%;right:-27px;width:28px;height:4px;background:var(--cable);border-radius:2px;box-shadow:0 1px 0 #0006}
+.pedal.dragging{opacity:.35}
+.pedal.ghost{position:fixed;pointer-events:none;z-index:50;transform:rotate(2deg) scale(1.03);opacity:.95}
+.pedal.light{color:#16181b}
+.pedal .top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.pedal .grip{cursor:grab;opacity:.7;font-size:16px;line-height:1;padding:2px 4px;touch-action:none}
+.pedal .name{font-weight:700;font-size:13px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pedal .menu{background:transparent;border:none;color:inherit;opacity:.8;padding:0 4px;font-size:18px}
+.led{width:10px;height:10px;border-radius:50%;background:#3a0f0c;box-shadow:inset 0 1px 2px #0008}
+.led.lit{background:var(--led);box-shadow:0 0 8px var(--led),0 0 2px #fff inset}
+.knobs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 4px;min-height:70px}
+.knob{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;text-align:center;position:relative}
+.knob svg{width:46px;height:46px;cursor:ns-resize;touch-action:none}
+.knob .lab{opacity:.85;max-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.knob .val{font-variant-numeric:tabular-nums;opacity:.75;font-size:9.5px}
+.knob .exp{position:absolute;top:-2px;right:2px;font-size:8px;background:#fff;color:#000;border-radius:3px;padding:0 3px;font-weight:700}
+.assigning .knob svg{outline:2px dashed var(--accent);outline-offset:-2px;border-radius:50%;cursor:pointer}
+.sw{display:flex;align-items:center;justify-content:center;gap:6px;font-size:10px;margin:2px 0}
+.mini{font-size:10px;padding:2px 6px;border-radius:6px;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.2);color:inherit}
+.pedal.light .mini{background:rgba(255,255,255,.4);border-color:rgba(0,0,0,.2)}
+.chooser{width:100%;margin:2px 0 6px;font-size:11px;padding:3px 6px;background:rgba(0,0,0,.3);border-color:rgba(255,255,255,.2)}
+.foot{display:flex;flex-direction:column;align-items:center;margin-top:8px;gap:4px}
+.stomp{width:46px;height:46px;border-radius:50%;border:none;background:radial-gradient(circle at 40% 35%,#f4f4f4,#9a9a9a 55%,#4a4a4a);box-shadow:0 4px 0 #222,0 6px 10px #0008;cursor:pointer}
+.stomp:active{transform:translateY(3px);box-shadow:0 1px 0 #222}
+.gr{height:4px;background:rgba(0,0,0,.4);border-radius:2px;overflow:hidden;width:100%}
+.gr i{display:block;height:100%;width:0;background:#ffd36a}
+.note{font-size:10px;background:rgba(0,0,0,.45);padding:4px 6px;border-radius:6px;margin-top:6px}
+.tuner{text-align:center;padding:4px 0}
+.tuner .n{font-size:30px;font-weight:800;letter-spacing:.02em}
+.tuner .bar{position:relative;height:10px;background:rgba(0,0,0,.4);border-radius:5px;margin:4px 6px}
+.tuner .bar b{position:absolute;top:-2px;width:4px;height:14px;background:#fff;border-radius:2px;left:50%;transform:translateX(-50%)}
+.tuner .bar .c{position:absolute;left:50%;top:-4px;width:2px;height:18px;background:var(--ok)}
+.add{align-self:center;width:120px;height:160px;border:2px dashed var(--line);border-radius:14px;background:transparent;color:var(--dim);font-size:14px}
+.dropmark{width:6px;align-self:stretch;border-radius:3px;background:var(--accent);margin:0 -16px}
+/* expression dock */
+.dock{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:16px;align-items:stretch;z-index:20}
+.exp-pedal{width:92px;display:flex;flex-direction:column;align-items:center;gap:4px}
+.exp-pedal .track{position:relative;width:54px;height:110px;border-radius:10px;background:linear-gradient(#2a2f37,#111);border:1px solid var(--line);touch-action:none;cursor:ns-resize}
+.exp-pedal .fill{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(#e6a23c55,#e6a23c22);border-radius:0 0 10px 10px}
+.exp-pedal .tread{position:absolute;left:4px;right:4px;height:18px;border-radius:5px;background:repeating-linear-gradient(90deg,#555 0 3px,#3a3a3a 3px 6px);box-shadow:0 2px 4px #000a}
+.targets{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;max-height:150px}
+.target{display:grid;grid-template-columns:1fr 110px 110px 28px;gap:8px;align-items:center;font-size:12px;background:var(--panel2);border-radius:8px;padding:6px 8px}
+.target input[type=range]{width:100%}
+.dockctl{display:flex;flex-direction:column;gap:6px;justify-content:center;min-width:150px}
+/* sheets */
+.sheet{position:fixed;inset:0;background:#000a;display:none;align-items:flex-end;justify-content:center;z-index:60}
+.sheet.open{display:flex}
+.sheet .box{background:var(--panel);border:1px solid var(--line);border-radius:16px 16px 0 0;width:min(920px,100%);max-height:82vh;overflow:auto;padding:16px}
+@media(min-width:700px){.sheet{align-items:center}.sheet .box{border-radius:16px}}
+.cat h4{margin:14px 0 6px;color:var(--dim);font-size:12px;text-transform:uppercase;letter-spacing:.08em}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}
+.item{display:flex;gap:10px;align-items:center;text-align:left;padding:8px;border-radius:10px}
+.item .sw8{width:18px;height:26px;border-radius:4px;flex:none;border:1px solid #0006}
+.item b{display:block;font-size:13px}
+.item span{font-size:11px;color:var(--dim)}
+.params{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.param{background:var(--panel2);border-radius:10px;padding:8px 10px}
+.param label{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-bottom:4px}
+.param input[type=range]{width:100%}
+.toast{position:fixed;top:64px;left:50%;transform:translateX(-50%);background:#222;border:1px solid var(--line);padding:8px 14px;border-radius:10px;z-index:80;font-size:13px;display:none}
+.offline{color:var(--bad)}
+@media(max-width:640px){
+  main{padding:10px 10px 230px}
+  .board{padding:14px;gap:16px;justify-content:center}
+  .jack{display:none}
+  .pedal{width:100%;max-width:360px}
+  .pedal::after{top:auto;bottom:-17px;right:50%;width:4px;height:16px}
+  .knobs{grid-template-columns:repeat(4,1fr)}
+  .dock{flex-wrap:wrap}
+  .exp-pedal{flex-direction:row;width:100%}
+  .exp-pedal .track{width:100%;height:40px}
+  .targets{max-height:72px;flex-basis:100%}
+  .dockctl{flex-direction:row;flex-wrap:wrap;align-items:center;min-width:0;width:100%}
+  .dockctl b{display:none}
+  .dock{gap:8px;padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
+  .targets .small{display:none}
+  .target{grid-template-columns:1fr 70px 70px 24px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 12l-3-3m3 3l3-3" transform="translate(-3 0)"/></svg>Ouroboros Studio</div>
+  <div class="tabs" id="tabs"></div>
+  <div class="spacer"></div>
+  <span class="small">Tempo</span><input type="number" id="tempo" min="20" max="300" style="width:70px"><button id="tap">Tap</button>
+  <span class="small">Out</span><span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
+  <span id="conn" class="small"></span>
+</header>
+<main id="main"></main>
+
+<div class="dock" id="dock">
+  <div class="exp-pedal">
+    <div class="track" id="expTrack"><div class="fill" id="expFill"></div><div class="tread" id="expTread"></div></div>
+    <div class="small" id="expVal">0%</div>
+  </div>
+  <div class="dockctl">
+    <b>Expression pedal</b>
+    <span class="small" id="expCc"></span>
+    <button id="expLearn">Learn CC</button>
+    <button id="expAssign">Assign knobs</button>
+  </div>
+  <div class="targets" id="targets"></div>
+</div>
+
+<div class="sheet" id="sheet"><div class="box" id="sheetBox"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+let S = null;            // studio state
+let L = {};              // live readings
+let room = null;         // selected room id
+let ws = null;
+let assigning = false;   // expression assign mode
+let dragKnob = null;     // a knob being turned: {room,id,index}
+let pending = false;     // a re-render deferred until a drag ends
+const $ = s => document.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "style" && typeof v === "object") Object.assign(e.style, v);
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "class") e.className = v;
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : document.createTextNode(k));
+  return e;
+};
+
+function send(a) {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify(a));
+  else fetch("/api/action", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(a)})
+    .then(r => r.json()).then(j => j.ok || toast(j.error));
+}
+function toast(t) { const e = $("#toast"); e.textContent = t; e.style.display = "block"; clearTimeout(e._t); e._t = setTimeout(() => e.style.display = "none", 3500); }
+
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.onopen = () => $("#conn").textContent = "";
+  ws.onclose = () => { $("#conn").innerHTML = '<span class="offline">reconnecting…</span>'; setTimeout(connect, 1000); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.state) {
+      const msg = m.state.message, old = S && S.message;
+      S = m.state;
+      if (msg && msg !== old) toast(msg);
+      if (room === null || !S.rooms.find(r => r.id === room)) room = S.rooms[0] && S.rooms[0].id;
+      if (dragKnob) pending = true; else render();
+    }
+    if (m.error) toast(m.error);
+    if (m.live) { L = m.live; live(); }
+  };
+}
+
+// ------------------------------------------------------------------ values
+function fmt(spec, v) {
+  if (spec.type === "switch") return v >= .5 ? "On" : "Off";
+  if (spec.type === "choice") return spec.options[Math.round(v)] ?? "";
+  const a = Math.abs(v);
+  let s = a >= 1000 ? (v / 1000).toFixed(a >= 10000 ? 0 : 1) + "k" : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
+  return s + (spec.unit ? (spec.unit.length > 2 ? " " : "") + spec.unit : "");
+}
+function toUnit(spec, v) {
+  if (spec.type === "knob") {
+    if (spec.log && spec.min > 0) return Math.log(v / spec.min) / Math.log(spec.max / spec.min);
+    return (v - spec.min) / (spec.max - spec.min || 1);
+  }
+  if (spec.type === "choice") return spec.options.length > 1 ? v / (spec.options.length - 1) : 0;
+  return v;
+}
+function fromUnit(spec, u) {
+  u = Math.min(1, Math.max(0, u));
+  if (spec.type === "knob") {
+    if (spec.log && spec.min > 0) return spec.min * Math.pow(spec.max / spec.min, u);
+    return spec.min + (spec.max - spec.min) * u;
+  }
+  if (spec.type === "choice") return Math.round(u * (spec.options.length - 1));
+  return u >= .5 ? 1 : 0;
+}
+const exprOn = (r, id, key) => S.expr.targets.some(t => t.room === r && t.slot === id && t.key === key);
+const entry = kind => S.catalog.find(e => e.id === kind) || {color: "#444", name: kind};
+function isLight(hex) { const c = parseInt(hex.slice(1), 16); const r = c >> 16, g = (c >> 8) & 255, b = c & 255; return (r * 299 + g * 587 + b * 114) / 1000 > 150; }
+
+// ------------------------------------------------------------------ render
+function render() {
+  pending = false;
+  // tabs
+  const tabs = $("#tabs"); tabs.innerHTML = "";
+  for (const r of S.rooms) tabs.append(el("button", {class: "tab" + (r.id === room ? " sel" : ""), onclick: () => { room = r.id; render(); }}, r.name));
+  tabs.append(el("button", {class: "tab", title: "Add a room", onclick: () => { const n = prompt("Room name", "New room"); if (n) send({type: "add_room", name: n}); }}, "+"));
+  if (document.activeElement !== $("#tempo")) $("#tempo").value = Math.round(S.tempo);
+
+  const R = S.rooms.find(r => r.id === room);
+  const main = $("#main"); main.innerHTML = "";
+  if (!R) return;
+  main.append(roomBar(R));
+  const board = el("div", {class: "board" + (assigning ? " assigning" : ""), id: "board"});
+  board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), inputName(R.input)));
+  R.slots.forEach((s, i) => board.append(pedal(R, s, i)));
+  board.append(el("button", {class: "add", onclick: () => openCatalog(R.id)}, "+ Add pedal"));
+  board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), "Out"));
+  main.append(board);
+  dockRender();
+  live();
+}
+
+function inputName(i) {
+  if (i.kind === "mono") return "In " + (i.input + 1);
+  if (i.kind === "stereo") return "In " + (i.input + 1) + "+" + (i.input + 2);
+  return "No input";
+}
+
+function roomBar(R) {
+  const inputs = [["mono", 0], ["mono", 1], ["mono", 2], ["mono", 3], ["stereo", 0], ["stereo", 2], ["none", null]];
+  const sel = el("select", {onchange: e => { const [k, n] = inputs[e.target.value]; send({type: "room", room: R.id, input: n === null ? {kind: k} : {kind: k, input: n}}); }},
+    inputs.map(([k, n], i) => el("option", {value: i, selected: R.input.kind === k && (R.input.input ?? null) === n}, n === null ? "No input" : inputName({kind: k, input: n}))));
+  const boards = el("select", {onchange: e => { if (e.target.value) send({type: "load_board", room: R.id, name: e.target.value}); e.target.value = ""; }},
+    el("option", {value: ""}, "Load board preset…"), S.library.boards.map(b => el("option", {value: b}, b)));
+  const m = S.live && 0;
+  return el("div", {class: "roombar"},
+    el("h2", {ondblclick: () => { const n = prompt("Rename room", R.name); if (n) send({type: "room", room: R.id, name: n}); }}, R.name),
+    el("span", {class: "small"}, "Input"), sel,
+    el("span", {class: "meter", title: "Input"}, el("i", {id: "rin"})),
+    el("span", {class: "small"}, "Level"),
+    el("input", {type: "range", min: 0, max: 2, step: .01, value: R.level, oninput: e => send({type: "room", room: R.id, level: +e.target.value})}),
+    el("span", {class: "meter", title: "Output"}, el("i", {id: "rout"})),
+    el("button", {class: R.mute ? "on" : "", onclick: () => send({type: "room", room: R.id, mute: !R.mute})}, R.mute ? "Muted" : "Mute"),
+    el("div", {class: "spacer"}),
+    boards,
+    el("button", {onclick: () => { const n = prompt("Save this board as", ""); if (n) send({type: "save_board", room: R.id, name: n}); }}, "Save board"),
+  );
+}
+
+function pedal(R, s, index) {
+  const e = entry(s.kind);
+  const color = e.color || "#444";
+  const p = el("div", {class: "pedal" + (isLight(color) ? " light" : ""), style: {background: `linear-gradient(160deg, ${color}, ${shade(color, -28)})`}, "data-id": s.id});
+  const sw = S.switches.find(x => x.room === R.id && x.slot === s.id);
+  p.append(el("div", {class: "top"},
+    el("span", {class: "grip", title: "Drag to reorder", onpointerdown: ev => startDrag(ev, R, s, p)}, "⠿"),
+    el("span", {class: "led" + (s.on ? " lit" : ""), id: `led-${s.id}`}),
+    el("span", {class: "name", title: s.name + (s.file ? " · " + s.file : "")}, s.name),
+    el("button", {class: "menu", title: "More", onclick: () => openPedal(R, s)}, "⋯")));
+
+  // file pickers for amps, cabs and plugins
+  if (e.needs === "nam" || e.needs === "ir") {
+    const list = e.needs === "nam" ? S.library.nam : S.library.irs;
+    p.append(el("select", {class: "chooser", onchange: ev => send({type: "set_file", room: R.id, id: s.id, file: ev.target.value})},
+      list.map(f => el("option", {value: f, selected: f === s.file}, f.replace(/^(nam|irs)\//, "")))));
+  }
+  if (s.kind === "tuner") {
+    p.append(el("div", {class: "tuner"}, el("div", {class: "n", id: `tn-${s.id}`}, "–"),
+      el("div", {class: "bar"}, el("div", {class: "c"}), el("b", {id: `tb-${s.id}`})), el("div", {class: "small", id: `tc-${s.id}`, style: {color: "inherit"}}, "")));
+  }
+  // the first controls on the face; the rest are in the ⋯ panel
+  const knobs = el("div", {class: "knobs"});
+  const face = s.specs.map((sp, i) => [sp, i]).filter(([sp]) => sp.type !== "switch" || s.kind === "outboard").slice(0, s.kind === "tuner" ? 0 : 6);
+  for (const [sp, i] of face) knobs.append(sp.type === "switch" ? switchCtl(R, s, sp, i) : knob(R, s, sp, i));
+  if (face.length) p.append(knobs);
+  const switches = s.specs.map((sp, i) => [sp, i]).filter(([sp]) => sp.type === "switch" && s.kind !== "outboard").slice(0, 2);
+  for (const [sp, i] of switches) p.append(switchCtl(R, s, sp, i));
+  if (/comp|gate|rack_comp/.test(s.kind)) p.append(el("div", {class: "gr", title: "Gain reduction"}, el("i", {id: `gr-${s.id}`})));
+  if (s.kind === "outboard") {
+    p.append(el("div", {class: "note", id: `ob-${s.id}`}, "Round trip: not measured"));
+    const ins = Math.round(s.values[0]);
+    const shared = S.rooms.flatMap(r => r.slots.map(x => [r, x])).filter(([r, x]) => x.kind === "outboard" && x.id !== s.id && Math.round(x.values[0]) === ins);
+    if (shared.length) p.append(el("div", {class: "note"}, `Insert ${ins + 1} is also used in ${shared.map(([r, x]) => r.name).join(", ")}; both go through the same gear.`));
+  }
+  if (s.kind === "tae" && S.tae) p.append(el("div", {class: "note"}, S.tae.message || S.tae.state));
+  if (s.note) p.append(el("div", {class: "note"}, s.note));
+  p.append(el("div", {class: "foot"},
+    el("button", {class: "stomp", title: s.on ? "On (tap to bypass)" : "Bypassed (tap to turn on)", onclick: () => send({type: "toggle", room: R.id, id: s.id, on: !s.on})}),
+    el("span", {class: "small", style: {color: "inherit", opacity: .7}}, sw ? `CC ${sw.cc}` : "")));
+  return p;
+}
+
+function shade(hex, pct) {
+  const c = parseInt(hex.slice(1), 16);
+  const f = x => Math.max(0, Math.min(255, Math.round(x + x * pct / 100)));
+  return "#" + [c >> 16, (c >> 8) & 255, c & 255].map(f).map(x => x.toString(16).padStart(2, "0")).join("");
+}
+
+function switchCtl(R, s, sp, i) {
+  const v = s.values[i];
+  return el("div", {class: "sw"}, el("button", {class: "mini" + (v >= .5 ? " on" : ""), onclick: () => send({type: "set", room: R.id, id: s.id, index: i, value: v >= .5 ? 0 : 1})}, sp.label + ": " + (v >= .5 ? "On" : "Off")));
+}
+
+function knob(R, s, sp, i) {
+  const v = s.values[i];
+  const u = toUnit(sp, v);
+  const a0 = -135, a = a0 + 270 * u;
+  const arc = (from, to) => {
+    const p = d => [23 + 18 * Math.sin(d * Math.PI / 180), 23 - 18 * Math.cos(d * Math.PI / 180)];
+    const [x1, y1] = p(from), [x2, y2] = p(to);
+    return `M${x1} ${y1} A18 18 0 ${to - from > 180 ? 1 : 0} 1 ${x2} ${y2}`;
+  };
+  const svg = `<svg viewBox="0 0 46 46"><path d="${arc(-135, 135)}" stroke="rgba(0,0,0,.35)" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <path d="${arc(-135, Math.max(-134.9, a))}" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round" opacity=".9"/>
+    <circle cx="23" cy="23" r="12" fill="#1b1b1b" stroke="#000" stroke-opacity=".4"/>
+    <line x1="23" y1="23" x2="${23 + 10 * Math.sin(a * Math.PI / 180)}" y2="${23 - 10 * Math.cos(a * Math.PI / 180)}" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+  const wrap = el("div", {class: "knob", title: sp.label + " (double-click to reset)"});
+  wrap.innerHTML = svg;
+  const vEl = el("span", {class: "val", id: `v-${s.id}-${i}`}, fmt(sp, v));
+  wrap.append(el("span", {class: "lab"}, sp.label.split(": ").pop()), vEl);
+  if (exprOn(R.id, s.id, sp.key)) wrap.append(el("span", {class: "exp"}, "EXP"));
+  const knobSvg = wrap.querySelector("svg");
+  knobSvg.addEventListener("dblclick", () => send({type: "set", room: R.id, id: s.id, index: i, value: sp.default}));
+  knobSvg.addEventListener("pointerdown", ev => {
+    if (assigning) { toggleExpr(R.id, s.id, sp.key); return; }
+    ev.preventDefault();
+    knobSvg.setPointerCapture(ev.pointerId);
+    let start = ev.clientY, su = toUnit(sp, s.values[i]);
+    dragKnob = {room: R.id, id: s.id, index: i};
+    let last = 0;
+    const move = e2 => {
+      const fine = e2.shiftKey ? 0.2 : 1;
+      const nu = Math.min(1, Math.max(0, su + (start - e2.clientY) / 180 * fine));
+      const nv = fromUnit(sp, nu);
+      s.values[i] = nv;
+      vEl.textContent = fmt(sp, nv);
+      const na = a0 + 270 * nu;
+      knobSvg.querySelectorAll("path")[1].setAttribute("d", arc(-135, Math.max(-134.9, na)));
+      const ln = knobSvg.querySelector("line");
+      ln.setAttribute("x2", 23 + 10 * Math.sin(na * Math.PI / 180)); ln.setAttribute("y2", 23 - 10 * Math.cos(na * Math.PI / 180));
+      const now = performance.now();
+      if (now - last > 25) { last = now; send({type: "set", room: R.id, id: s.id, index: i, value: nv}); }
+    };
+    const up = () => {
+      knobSvg.removeEventListener("pointermove", move); knobSvg.removeEventListener("pointerup", up); knobSvg.removeEventListener("pointercancel", up);
+      send({type: "set", room: R.id, id: s.id, index: i, value: s.values[i]});
+      dragKnob = null; if (pending) render();
+    };
+    knobSvg.addEventListener("pointermove", move); knobSvg.addEventListener("pointerup", up); knobSvg.addEventListener("pointercancel", up);
+  });
+  knobSvg.addEventListener("wheel", ev => {
+    ev.preventDefault();
+    const nv = fromUnit(sp, toUnit(sp, s.values[i]) - Math.sign(ev.deltaY) * 0.02);
+    send({type: "set", room: R.id, id: s.id, index: i, value: nv});
+  }, {passive: false});
+  return wrap;
+}
+
+// --------------------------------------------------------- drag to reorder
+function startDrag(ev, R, s, card) {
+  ev.preventDefault();
+  const board = $("#board");
+  const rect = card.getBoundingClientRect();
+  const ghost = card.cloneNode(true);
+  ghost.classList.add("ghost");
+  ghost.style.width = rect.width + "px";
+  document.body.append(ghost);
+  card.classList.add("dragging");
+  dragKnob = {drag: true};
+  const dx = ev.clientX - rect.left, dy = ev.clientY - rect.top;
+  let mark = el("div", {class: "dropmark"}), to = null;
+  const place = (x, y) => {
+    ghost.style.left = (x - dx) + "px"; ghost.style.top = (y - dy) + "px";
+    const cards = [...board.querySelectorAll(".pedal:not(.dragging)")];
+    let best = null, bestD = 1e9, after = false;
+    for (const c of cards) {
+      const r = c.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const d = Math.hypot(x - cx, (y - cy) * 1.5);
+      if (d < bestD) { bestD = d; best = c; after = window.innerWidth <= 640 ? y > cy : x > cx; }
+    }
+    mark.remove();
+    if (best) { after ? best.after(mark) : best.before(mark); }
+    const order = [...board.querySelectorAll(".pedal:not(.dragging), .dropmark")];
+    to = order.indexOf(mark);
+  };
+  place(ev.clientX, ev.clientY);
+  const move = e => place(e.clientX, e.clientY);
+  const up = () => {
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+    ghost.remove(); mark.remove(); card.classList.remove("dragging");
+    dragKnob = null;
+    if (to !== null && to >= 0) {
+      // optimistic: move it locally so the board doesn't jump back
+      const i = R.slots.indexOf(s); R.slots.splice(i, 1); R.slots.splice(to, 0, s);
+      send({type: "move", room: R.id, id: s.id, to});
+    }
+    render();
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+}
+
+// ------------------------------------------------------------- live values
+function live() {
+  if (!S) return;
+  const set = (id, w) => { const e = document.getElementById(id); if (e) e.style.width = Math.min(100, w) + "%"; };
+  const db = v => v <= 0 ? 0 : Math.max(0, (20 * Math.log10(v) + 60) / 60 * 100);
+  if (L.master) { set("mL", db(L.master[0])); set("mR", db(L.master[1])); }
+  const m = L.meters && L.meters[room];
+  if (m) { set("rin", db(m[0])); set("rout", db(m[1])); }
+  const R = S.rooms.find(r => r.id === room);
+  if (!R) return;
+  for (const s of R.slots) {
+    const rd = L.readings && L.readings[`${room}:${s.id}`];
+    if (rd) {
+      set(`gr-${s.id}`, rd.reduction_db / 20 * 100);
+      const led = document.getElementById(`led-${s.id}`);
+      if (led && s.on && /wah|env_filter|mod:|volume|tremolo/.test(s.kind)) led.style.opacity = .35 + .65 * rd.activity;
+      if (s.kind === "outboard") {
+        const e = document.getElementById(`ob-${s.id}`);
+        if (e && rd.value !== null && rd.value !== undefined) {
+          if (rd.value < 0) e.textContent = "Nothing came back. Check the cables and the insert's ports.";
+          else { const ms = rd.value / S.sr * 1000; e.innerHTML = `Round trip: ${ms.toFixed(2)} ms <button class="mini">Use it</button>`;
+            e.querySelector("button").onclick = () => { send({type: "set", room, id: s.id, index: 4, value: ms}); send({type: "set", room, id: s.id, index: 7, value: 0}); }; }
+        }
+      }
+    }
+    if (s.kind === "tuner") {
+      const t = L.tuners && L.tuners[`${room}:${s.id}`];
+      const n = document.getElementById(`tn-${s.id}`);
+      if (n && t) {
+        n.textContent = t.note || "–";
+        const c = t.cents ?? 0;
+        const b = document.getElementById(`tb-${s.id}`); if (b) { b.style.left = (50 + c) + "%"; b.style.background = Math.abs(c) < 3 ? "var(--ok)" : "#fff"; }
+        document.getElementById(`tc-${s.id}`).textContent = t.hz ? `${t.hz.toFixed(1)} Hz · ${c > 0 ? "+" : ""}${c.toFixed(0)}¢` : "";
+      }
+    }
+  }
+  if (typeof L.expr === "number" && !expDragging) showExpr(L.expr);
+  if (L.last_cc) $("#expCc").textContent = `CC ${S.expr.cc ?? "–"} · last in: ch ${L.last_cc[0] + 1} CC ${L.last_cc[1]} = ${L.last_cc[2]}`;
+}
+
+// --------------------------------------------------------- expression dock
+let expDragging = false;
+function showExpr(v) {
+  $("#expFill").style.height = (v * 100) + "%";
+  const t = $("#expTrack"), tr = $("#expTread");
+  if (window.innerWidth <= 640) { tr.style.top = "11px"; tr.style.left = `calc(${v * 100}% - ${v * 40}px)`; tr.style.width = "40px"; tr.style.right = "auto"; tr.style.height = "18px"; $("#expFill").style.height = "100%"; $("#expFill").style.width = (v * 100) + "%"; }
+  else { tr.style.top = `calc(${(1 - v) * 100}% - ${(1 - v) * 18}px)`; tr.style.left = "4px"; tr.style.right = "4px"; tr.style.width = "auto"; $("#expFill").style.width = "100%"; }
+  $("#expVal").textContent = Math.round(v * 100) + "%";
+}
+(function expTrack() {
+  const t = $("#expTrack");
+  const at = e => { const r = t.getBoundingClientRect(); return window.innerWidth <= 640 ? (e.clientX - r.left) / r.width : 1 - (e.clientY - r.top) / r.height; };
+  t.addEventListener("pointerdown", e => {
+    t.setPointerCapture(e.pointerId); expDragging = true;
+    const go = ev => { const v = Math.min(1, Math.max(0, at(ev))); showExpr(v); send({type: "expr_value", value: v}); };
+    go(e);
+    const up = () => { expDragging = false; t.removeEventListener("pointermove", go); t.removeEventListener("pointerup", up); };
+    t.addEventListener("pointermove", go); t.addEventListener("pointerup", up);
+  });
+})();
+$("#expLearn").onclick = () => { send({type: "expr_learn"}); toast("Move your expression pedal now…"); };
+$("#expAssign").onclick = () => { assigning = !assigning; $("#expAssign").classList.toggle("on", assigning); $("#expAssign").textContent = assigning ? "Done assigning" : "Assign knobs"; if (assigning) toast("Tap any knob to put it on the expression pedal (tap again to remove)"); render(); };
+function toggleExpr(r, id, key) {
+  const on = exprOn(r, id, key);
+  send({type: "expr_assign", room: r, id, key, remove: on, heel: 0, toe: 1});
+}
+function dockRender() {
+  $("#expCc").textContent = `MIDI CC ${S.expr.cc ?? "–"}`;
+  const box = $("#targets"); box.innerHTML = "";
+  if (!S.expr.targets.length) box.append(el("div", {class: "small"}, "Nothing on the expression pedal yet. Press “Assign knobs”, then tap the knobs it should move. Volume and wah pedals are assigned when you add them."));
+  for (const t of S.expr.targets) {
+    const r = S.rooms.find(x => x.id === t.room); const s = r && r.slots.find(x => x.id === t.slot);
+    if (!s) continue;
+    const sp = s.specs.find(x => x.key === t.key); if (!sp) continue;
+    const upd = (k, v) => send({type: "expr_assign", room: t.room, id: t.slot, key: t.key, heel: k === "heel" ? v : t.heel, toe: k === "toe" ? v : t.toe});
+    box.append(el("div", {class: "target"},
+      el("span", {}, el("b", {}, s.name), " · ", sp.label, el("span", {class: "small"}, ` (${r.name})`)),
+      el("label", {class: "small"}, "Heel ", el("input", {type: "range", min: 0, max: 1, step: .01, value: t.heel, title: fmt(sp, fromUnit(sp, t.heel)), onchange: e => upd("heel", +e.target.value)})),
+      el("label", {class: "small"}, "Toe ", el("input", {type: "range", min: 0, max: 1, step: .01, value: t.toe, title: fmt(sp, fromUnit(sp, t.toe)), onchange: e => upd("toe", +e.target.value)})),
+      el("button", {class: "mini", title: "Remove", onclick: () => send({type: "expr_assign", room: t.room, id: t.slot, key: t.key, remove: true})}, "✕")));
+  }
+}
+
+// --------------------------------------------------------------- sheets
+function sheet(...content) { const b = $("#sheetBox"); b.innerHTML = ""; b.append(...content); $("#sheet").classList.add("open"); }
+$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") $("#sheet").classList.remove("open"); });
+const closeSheet = () => $("#sheet").classList.remove("open");
+
+function openCatalog(roomId) {
+  const q = el("input", {type: "text", placeholder: "Search pedals…", style: {width: "100%"}});
+  const body = el("div");
+  const draw = () => {
+    body.innerHTML = "";
+    const term = q.value.toLowerCase();
+    const cats = {};
+    for (const e of S.catalog) if (!term || (e.name + e.category + e.blurb).toLowerCase().includes(term)) (cats[e.category] = cats[e.category] || []).push(e);
+    const order = ["Utility", "Dynamics", "Drive", "Filter", "Pitch", "Modulation", "Delay", "Reverb", "Amp & cab", "Rack", "Real gear", "Plugins", "Ouroboros FX"];
+    for (const c of Object.keys(cats).sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
+      body.append(el("div", {class: "cat"}, el("h4", {}, c), el("div", {class: "grid"}, cats[c].map(e =>
+        el("button", {class: "item", onclick: () => choose(e)}, el("span", {class: "sw8", style: {background: e.color}}), el("span", {}, el("b", {}, e.name), el("span", {}, e.blurb)))))));
+    }
+  };
+  const choose = e => {
+    if (e.needs === "nam" || e.needs === "ir") return pickFile(roomId, e);
+    if (e.needs === "lv2") return pickPlugin(roomId);
+    send({type: "add_pedal", room: roomId, kind: e.id}); closeSheet();
+  };
+  q.oninput = draw; draw();
+  sheet(el("div", {style: {display: "flex", gap: "8px", alignItems: "center", marginBottom: "8px"}}, el("h3", {style: {margin: 0, flex: 1}}, "Add a pedal"), el("button", {onclick: closeSheet}, "Close")), q, body);
+  setTimeout(() => q.focus(), 50);
+}
+
+function pickFile(roomId, e) {
+  const nam = e.needs === "nam";
+  const list = nam ? S.library.nam : S.library.irs;
+  const up = el("input", {type: "file", accept: nam ? ".nam" : ".wav", multiple: true, onchange: async ev => {
+    for (const f of ev.target.files) {
+      const r = await fetch(`/api/upload?kind=${nam ? "nam" : "ir"}&name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+      const path = await r.text();
+      if (r.ok) { send({type: "add_pedal", room: roomId, kind: e.id, file: path}); closeSheet(); return; }
+      toast(path);
+    }
+  }});
+  sheet(el("h3", {}, nam ? "Pick a NAM capture" : "Pick a cabinet IR"),
+    el("p", {class: "small"}, nam ? "Captures in your library, or upload .nam files (TONE3000 has thousands)." : "IRs in your library, or upload a .wav.", " Library: ", S.library.home),
+    el("div", {class: "grid"}, list.length ? list.map(f => el("button", {class: "item", onclick: () => { send({type: "add_pedal", room: roomId, kind: e.id, file: f}); closeSheet(); }}, el("span", {}, el("b", {}, f.split("/").pop()), el("span", {}, f)))) : el("div", {class: "small"}, "None yet.")),
+    el("p", {}, el("label", {}, el("b", {}, "Upload: "), up)), el("button", {onclick: closeSheet}, "Cancel"));
+}
+
+function pickPlugin(roomId) {
+  const q = el("input", {type: "text", placeholder: "Search plugins…", style: {width: "100%"}});
+  const body = el("div", {class: "grid"});
+  const draw = () => {
+    body.innerHTML = "";
+    const t = q.value.toLowerCase();
+    const list = S.library.lv2.filter(p => !t || (p.name + p.uri).toLowerCase().includes(t));
+    if (!list.length) body.append(el("div", {class: "small"}, "No LV2 effects found. Install some (Guitarix, Dragonfly Reverb, x42, Calf) and restart the studio."));
+    for (const p of list) body.append(el("button", {class: "item", onclick: () => { send({type: "add_pedal", room: roomId, kind: "lv2", file: p.uri}); closeSheet(); }},
+      el("span", {}, el("b", {}, p.name), el("span", {}, `${p.audio_in} in · ${p.audio_out} out`))));
+  };
+  q.oninput = draw; draw();
+  sheet(el("h3", {}, "LV2 plugins on this computer"), q, el("div", {style: {height: "8px"}}), body, el("p", {}, el("button", {onclick: closeSheet}, "Cancel")));
+}
+
+function openPedal(R, s) {
+  const presets = (S.library.pedal_presets[s.kind] || []);
+  const sw = S.switches.find(x => x.room === R.id && x.slot === s.id);
+  const params = el("div", {class: "params"}, s.specs.map((sp, i) => {
+    const v = s.values[i];
+    const valEl = el("span", {}, fmt(sp, v));
+    let ctl;
+    if (sp.type === "choice") ctl = el("select", {style: {width: "100%"}, onchange: e => send({type: "set", room: R.id, id: s.id, index: i, value: +e.target.value})}, sp.options.map((o, k) => el("option", {value: k, selected: Math.round(v) === k}, o)));
+    else if (sp.type === "switch") ctl = el("button", {class: v >= .5 ? "on" : "", onclick: e => { const nv = s.values[i] >= .5 ? 0 : 1; s.values[i] = nv; e.target.classList.toggle("on", nv >= .5); e.target.textContent = nv >= .5 ? "On" : "Off"; send({type: "set", room: R.id, id: s.id, index: i, value: nv}); }}, v >= .5 ? "On" : "Off");
+    else ctl = el("input", {type: "range", min: 0, max: 1, step: .001, value: toUnit(sp, v), oninput: e => { const nv = fromUnit(sp, +e.target.value); valEl.textContent = fmt(sp, nv); send({type: "set", room: R.id, id: s.id, index: i, value: nv}); }});
+    const ex = exprOn(R.id, s.id, sp.key);
+    return el("div", {class: "param"}, el("label", {}, el("span", {}, sp.label), valEl), ctl,
+      sp.type !== "switch" ? el("div", {style: {marginTop: "6px"}}, el("button", {class: "mini" + (ex ? " on" : ""), onclick: () => { toggleExpr(R.id, s.id, sp.key); closeSheet(); }}, ex ? "On expression ✓" : "Put on expression")) : null);
+  }));
+  sheet(
+    el("div", {style: {display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap"}},
+      el("h3", {style: {margin: 0, flex: 1}}, s.name),
+      el("button", {onclick: () => { const n = prompt("Name", s.name); if (n) send({type: "rename", room: R.id, id: s.id, name: n}); }}, "Rename"),
+      el("button", {onclick: closeSheet}, "Close")),
+    el("p", {class: "small"}, entry(s.kind).blurb || "", s.file ? ` · ${s.file}` : ""),
+    params,
+    el("h4", {}, "Presets for this pedal"),
+    el("div", {style: {display: "flex", gap: "8px", flexWrap: "wrap"}},
+      presets.map(p => el("button", {onclick: () => send({type: "load_pedal_preset", room: R.id, id: s.id, name: p})}, p)),
+      el("button", {class: "primary", onclick: () => { const n = prompt("Save these settings as", ""); if (n) send({type: "save_pedal_preset", room: R.id, id: s.id, name: n}); }}, "Save preset…")),
+    el("h4", {}, "Footswitch"),
+    el("div", {style: {display: "flex", gap: "8px", alignItems: "center"}},
+      el("span", {class: "small"}, sw ? `MIDI CC ${sw.cc} turns this pedal on (64–127) and off (0–63).` : "Not on a footswitch."),
+      el("button", {onclick: () => { send({type: "switch_learn", room: R.id, id: s.id}); toast("Press the footswitch now…"); closeSheet(); }}, "Learn footswitch"),
+      sw ? el("button", {onclick: () => send({type: "switch_clear", room: R.id, id: s.id})}, "Clear") : null),
+    el("h4", {}, ""),
+    el("button", {style: {color: "var(--bad)"}, onclick: () => { send({type: "remove", room: R.id, id: s.id}); closeSheet(); }}, "Remove from board"));
+}
+
+// ---------------------------------------------------------------- tempo
+$("#tempo").onchange = e => send({type: "tempo", bpm: +e.target.value});
+let taps = [];
+$("#tap").onclick = () => {
+  const now = performance.now(); taps = taps.filter(t => now - t < 2500); taps.push(now);
+  if (taps.length >= 2) { const d = (taps[taps.length - 1] - taps[0]) / (taps.length - 1); const bpm = Math.round(60000 / d); $("#tempo").value = bpm; send({type: "tempo", bpm}); }
+};
+window.addEventListener("resize", () => S && showExpr(L.expr || 0));
+
+fetch("/api/state").then(r => r.json()).then(s => { S = s; room = S.rooms[0] && S.rooms[0].id; render(); }).catch(() => {});
+connect();
+</script>
+</body>
+</html>

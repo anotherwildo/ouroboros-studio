@@ -1,0 +1,26 @@
+# Brings in the newest ouroboros-engine, beatpad-core and tae-core from their
+# apps' main branches: daily, or by hand from the Actions tab. Opens a pull
+# request if anything changed; merge it to ship the improvements in the studio.
+name: Update shared crates
+on:
+  schedule:
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo update -p ouroboros-engine -p beatpad-core -p tae-core
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          branch: update-shared-crates
+          title: "Update shared crates"
+          commit-message: "Update ouroboros-engine, beatpad-core and tae-core"
+          body: "One or more of the apps the studio is built from changed on its main branch. This brings the new versions in."

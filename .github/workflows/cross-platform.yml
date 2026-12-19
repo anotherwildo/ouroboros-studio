@@ -1,0 +1,35 @@
+# The pedalboard crate on Linux and macOS, an iOS compile check, and the
+# studio's full build and tests on Linux.
+name: Cross-platform
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  pedals:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p ouroboros-pedals --release
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - run: cargo build -p ouroboros-pedals --release --target aarch64-apple-ios
+
+  studio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev liblilv-dev libasound2-dev lv2-dev mda-lv2
+      - run: cargo test --workspace --release

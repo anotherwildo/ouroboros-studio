@@ -1,0 +1,10 @@
+//! Ouroboros Studio: the studio around the pedalboard: rooms, presets, the
+//! expression pedal and MIDI learn (`studio`), the audio backends (`backend`)
+//! and the web UI (`web`). The board and pedals are the `ouroboros-pedals` crate.
+pub use ouroboros_pedals::{amp, board, builtin, cab, catalog, delay, drives, dsp, fx, modulation, outboard, pedal, pitch, rack, reverb};
+#[cfg(feature = "lv2")]
+pub use ouroboros_pedals::lv2host;
+
+pub mod backend;
+pub mod studio;
+pub mod web;
