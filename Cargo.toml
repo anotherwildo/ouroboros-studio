@@ -6,7 +6,8 @@ license = "GPL-3.0-or-later"
 description = "Ouroboros Studio: a looper-first studio engine with per-room pedalboards, controlled from a browser"
 
 [workspace]
-members = ["pedals"]
+members = ["pedals", "plugin", "xtask"]
+default-members = [".", "pedals"]
 resolver = "2"
 
 [features]
@@ -27,6 +28,11 @@ futures-util = "0.3"
 parking_lot = "0.12"
 jack = { version = "0.13", optional = true }
 tae-core = { git = "https://github.com/anotherwildo/tae-control", optional = true }  # with ALSA: the TAE pedal's MIDI link
+
+# nih_plug_egui with Ouroboros's one change (no sRGB framebuffer request), so
+# the plugin's window opens on the same machines Ouroboros's does
+[patch."https://github.com/robbert-vdh/nih-plug.git"]
+nih_plug_egui = { path = "patches/nih_plug_egui" }
 
 [profile.release]
 lto = "thin"

@@ -182,6 +182,7 @@ pub fn build(kind: &str, file: Option<&str>, env: &Env) -> Result<Built, String>
 }
 
 /// The TAE pedal's controls: the rig, then the controls TAE Control's plugin shows.
+#[allow(unused_mut)]
 pub fn tae_specs() -> Vec<ParamSpec> {
     let mut v = vec![ParamSpec::choice("rig", "Rig", &["(unchanged)", "Rig 1", "Rig 2", "Rig 3", "Rig 4", "Rig 5", "Rig 6", "Rig 7", "Rig 8", "Rig 9", "Rig 10"], 0)];
     #[cfg(feature = "tae")]

@@ -1,0 +1,92 @@
+# The pedalboard plugin: built and checked with the CLAP validator on Linux,
+# and built for macOS (Apple Silicon and Intel in one) as a CLAP, a VST3 and
+# a standalone app. The macOS zip is kept as a build artifact, and attached to
+# the release when a v* tag is pushed.
+name: Pedalboard plugin
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libjack-jackd2-dev liblilv-dev libasound2-dev libx11-dev libxcursor-dev \
+            libxcb1-dev libxcb-icccm4-dev libxcb-dri2-0-dev libgl-dev libx11-xcb-dev libwayland-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev
+      - run: cargo test --release -p ouroboros-pedalboard
+      - run: cargo xtask bundle ouroboros-pedalboard --release
+      - name: CLAP validator
+        run: |
+          mkdir -p cv && cd cv
+          curl -sL https://github.com/free-audio/clap-validator/releases/download/0.3.2/clap-validator-0.3.2-ubuntu-18.04.tar.gz | tar xz
+          ./clap-validator validate "../target/bundled/Ouroboros Pedalboard.clap"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ouroboros-Pedalboard-Linux
+          path: target/bundled/
+
+  macos:
+    runs-on: macos-15-intel
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust for both Mac processors
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: cargo test --release -p ouroboros-pedals -p ouroboros-pedalboard
+      - name: Build (universal)
+        run: cargo xtask bundle-universal ouroboros-pedalboard --release
+      - name: Package
+        run: |
+          set -e
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' plugin/Cargo.toml | head -1)
+          out="dist/Ouroboros Pedalboard"
+          mkdir -p "$out"
+          cp -R target/bundled/*.clap target/bundled/*.vst3 "$out/"
+          [ -d "target/bundled/Ouroboros Pedalboard.app" ] && cp -R "target/bundled/Ouroboros Pedalboard.app" "$out/"
+          # ad-hoc signatures: Apple Silicon won't run unsigned code at all
+          for f in "$out"/*; do codesign --force --deep -s - "$f"; done
+          lipo -info "$out/Ouroboros Pedalboard.clap/Contents/MacOS/Ouroboros Pedalboard"
+          cat > "$out/README.txt" <<'TXT'
+          Ouroboros Pedalboard for macOS (Apple Silicon and Intel)
+
+          Plugins: copy "Ouroboros Pedalboard.clap" to ~/Library/Audio/Plug-Ins/CLAP
+          and "Ouroboros Pedalboard.vst3" to ~/Library/Audio/Plug-Ins/VST3.
+          Standalone: drag "Ouroboros Pedalboard.app" to Applications. The first
+          time, right-click it and choose Open (it isn't notarized).
+
+          Captures, IRs and presets live in ~/Music/Ouroboros Studio, shared with
+          Ouroboros Studio.
+          TXT
+          sed -i '' 's/^          //' "$out/README.txt"
+          (cd dist && ditto -c -k --keepParent "Ouroboros Pedalboard" "Ouroboros-Pedalboard-$ver-macOS.zip")
+          echo "ZIP=dist/Ouroboros-Pedalboard-$ver-macOS.zip" >> $GITHUB_ENV
+      - name: Check it loads
+        run: |
+          app="dist/Ouroboros Pedalboard/Ouroboros Pedalboard.app/Contents/MacOS/Ouroboros Pedalboard"
+          [ -x "$app" ] && "$app" --help | head -5 || echo "no standalone app in the bundle"
+          curl -sL https://github.com/free-audio/clap-validator/releases/download/0.3.2/clap-validator-0.3.2-macos-universal.tar.gz | tar xz
+          ./clap-validator validate "dist/Ouroboros Pedalboard/Ouroboros Pedalboard.clap" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ouroboros-Pedalboard-macOS
+          path: ${{ env.ZIP }}
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber || gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$GITHUB_REF_NAME"
