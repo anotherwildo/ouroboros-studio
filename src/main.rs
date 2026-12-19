@@ -53,7 +53,8 @@ async fn main() {
     let studio = if demo {
         let sr = 48000.0;
         let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
-        let st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
+        let mut st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
+        st.set_backend("demo");
         backend::start_demo(engine, sr);
         st
     } else if native {
@@ -62,8 +63,9 @@ async fn main() {
             std::process::exit(2);
         });
         let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
-        let st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
-        let r = backend::native::start(engine).unwrap_or_else(|e| {
+        let mut st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
+        st.set_backend("native");
+        let r = backend::native::start(engine, st.router.clone()).unwrap_or_else(|e| {
             eprintln!("Couldn't start the audio: {e}");
             std::process::exit(2);
         });
@@ -83,8 +85,9 @@ async fn main() {
             let sr = client.sample_rate() as f32;
             let block = client.buffer_size() as usize;
             let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
-            let st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
-            _running = backend::jack_io::start(client, engine, autoconnect).unwrap_or_else(|e| {
+            let mut st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
+            st.set_backend("jack");
+            _running = backend::jack_io::start(client, engine, autoconnect, st.router.clone()).unwrap_or_else(|e| {
                 eprintln!("{e}");
                 std::process::exit(2);
             });

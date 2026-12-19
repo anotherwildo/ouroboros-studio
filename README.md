@@ -72,6 +72,15 @@ workflow builds the macOS version and attaches it to each `v*` release.
 
 Names are original; the circuit each one follows is in its description.
 
+### MIDI routes
+
+The **MIDI** button opens the studio's MIDI page: routes from your controllers
+to the studio itself (the expression pedal, footswitches and MIDI learn) or to
+MIDI out 1 and 2 (synths and hardware), each with MIDI Bridge's processing:
+channel filter and remap, transpose, velocity scale or fixed velocity, and which
+kinds of message pass. On JACK the outputs are the ports `midi_out_1` and
+`midi_out_2`; on the native backend (macOS) you pick the device for each.
+
 ### Outboard inserts
 
 Four stereo inserts: `insertN_send_L/R` go to interface outputs, and
@@ -145,7 +154,7 @@ The studio uses each app's own engine instead of copies:
 | `ouroboros-engine` | [ouroboros](https://github.com/anotherwildo/ouroboros) | Ouroboros's effects (the looper rooms next) |
 | `beatpad-core` | [beatpad](https://github.com/anotherwildo/beatpad) | the Drums room and Drums pedal (through ouroboros-engine) |
 | `tae-core` | [tae-control](https://github.com/anotherwildo/tae-control) | the TAE pedal |
-| `midi-bridge-core` | [midi-bridge](https://github.com/anotherwildo/midi-bridge) | the MIDI routing page (next) |
+| `midi-bridge-core` | [midi-bridge](https://github.com/anotherwildo/midi-bridge) | the MIDI page's routes |
 
 Each app keeps releasing on its own. The **Update shared crates** workflow
 checks those repos every day (or when you run it from the Actions tab) and

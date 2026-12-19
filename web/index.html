@@ -124,6 +124,7 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
   <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 12l-3-3m3 3l3-3" transform="translate(-3 0)"/></svg>Ouroboros Studio</div>
   <div class="tabs" id="tabs"></div>
   <div class="spacer"></div>
+  <button id="midiBtn" title="MIDI routes">MIDI</button>
   <span class="small">Tempo</span><input type="number" id="tempo" min="20" max="300" style="width:70px"><button id="tap">Tap</button>
   <span class="small">Out</span><span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
   <span id="conn" class="small"></span>
@@ -188,6 +189,7 @@ function connect() {
       if (msg && msg !== old) toast(msg);
       if (room === null || !S.rooms.find(r => r.id === room)) room = S.rooms[0] && S.rooms[0].id;
       if (dragKnob) pending = true; else render();
+      if (midiOpen && $("#sheet").classList.contains("open") && document.activeElement?.tagName !== "INPUT") openMidi();
     }
     if (m.error) toast(m.error);
     if (m.live) { L = m.live; live(); }
@@ -512,7 +514,7 @@ function dockRender() {
 // --------------------------------------------------------------- sheets
 function sheet(...content) { const b = $("#sheetBox"); b.innerHTML = ""; b.append(...content); $("#sheet").classList.add("open"); }
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") $("#sheet").classList.remove("open"); });
-const closeSheet = () => $("#sheet").classList.remove("open");
+const closeSheet = () => { $("#sheet").classList.remove("open"); midiOpen = false; };
 
 function openCatalog(roomId) {
   const q = el("input", {type: "text", placeholder: "Search pedals…", style: {width: "100%"}});
@@ -603,6 +605,59 @@ function openPedal(R, s) {
     el("h4", {}, ""),
     el("button", {style: {color: "var(--bad)"}, onclick: () => { send({type: "remove", room: R.id, id: s.id}); closeSheet(); }}, "Remove from board"));
 }
+
+// ------------------------------------------------------------------ MIDI page
+const FILTERS = [["pass_notes", "Notes"], ["pass_cc", "CC"], ["pass_pitchbend", "Pitch bend"], ["pass_program", "Program"], ["pass_aftertouch", "Aftertouch"], ["pass_clock", "Clock"], ["pass_sysex", "SysEx"]];
+function destName(d) { return d.to === "studio" ? "Studio (expression, footswitches, learn)" : `MIDI out ${d.n + 1}`; }
+function openMidi() {
+  const M = S.midi;
+  const box = el("div");
+  const routes = el("div", {style: {display: "flex", flexDirection: "column", gap: "10px"}});
+  const upd = r => send({type: "midi_route", route: r});
+  for (const r0 of M.routes) {
+    const r = JSON.parse(JSON.stringify(r0));
+    const p = r.processing;
+    const num = (key, label, min, max) => el("label", {class: "small", style: {display: "flex", flexDirection: "column", gap: "2px"}}, label,
+      el("input", {type: "number", min, max, value: p[key], style: {width: "74px"}, onchange: e => { p[key] = Math.max(min, Math.min(max, +e.target.value)); upd(r); }}));
+    const chan = (key, label, none) => el("label", {class: "small", style: {display: "flex", flexDirection: "column", gap: "2px"}}, label,
+      el("select", {onchange: e => { p[key] = +e.target.value; upd(r); }},
+        Array.from({length: 17}, (_, i) => el("option", {value: i, selected: p[key] === i}, i === 0 ? none : `Ch ${i}`))));
+    routes.append(el("div", {class: "param", style: {display: "flex", flexDirection: "column", gap: "8px"}},
+      el("div", {style: {display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap"}},
+        el("input", {type: "checkbox", checked: r.enabled, title: "On", onchange: e => { r.enabled = e.target.checked; upd(r); }}),
+        el("input", {type: "text", value: r.name, placeholder: "Name", style: {flex: 1, minWidth: "140px"}, onchange: e => { r.name = e.target.value; upd(r); }}),
+        el("select", {onchange: e => { r.dest = e.target.value === "studio" ? {to: "studio"} : {to: "out", n: +e.target.value}; upd(r); }},
+          el("option", {value: "studio", selected: r.dest.to === "studio"}, destName({to: "studio"})),
+          [0, 1].map(n => el("option", {value: n, selected: r.dest.to === "out" && r.dest.n === n}, destName({to: "out", n})))),
+        el("button", {class: "mini", title: "Remove", onclick: () => send({type: "midi_route_remove", id: r.id})}, "✕")),
+      el("div", {style: {display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "flex-end"}},
+        chan("in_channel", "From channel", "Any"), chan("out_channel", "To channel", "Same"),
+        num("transpose", "Transpose", -48, 48), num("velocity_scale", "Velocity %", 10, 200), num("fixed_velocity", "Fixed velocity", 0, 127)),
+      el("div", {style: {display: "flex", gap: "10px", flexWrap: "wrap"}}, FILTERS.map(([k, label]) =>
+        el("label", {class: "small"}, el("input", {type: "checkbox", checked: p[k], onchange: e => { p[k] = e.target.checked; upd(r); }}), " ", label)))));
+  }
+  const outs = el("div");
+  if (M.backend === "native") {
+    outs.append(el("h4", {}, "MIDI outputs"), el("div", {style: {display: "flex", gap: "12px", flexWrap: "wrap"}}, [0, 1].map(n =>
+      el("label", {class: "small"}, `Out ${n + 1}: `, el("select", {onchange: e => send({type: "midi_out_device", n, name: e.target.value})},
+        el("option", {value: ""}, "(none)"), M.devices.map(d => el("option", {value: d, selected: (M.outs[n] || "") === d}, d)))))));
+  } else if (M.backend === "jack") {
+    outs.append(el("p", {class: "small"}, "MIDI outputs are the ports midi_out_1 and midi_out_2: connect them to synths or hardware in qpwgraph or your patchbay."));
+  }
+  box.append(
+    el("div", {style: {display: "flex", alignItems: "center", gap: "8px"}}, el("h3", {style: {margin: 0, flex: 1}}, "MIDI routes"), el("button", {onclick: closeSheet}, "Close")),
+    el("p", {class: "small"}, "Everything that comes in on the studio's MIDI input goes through these routes, with MIDI Bridge's processing. The route to the studio feeds the expression pedal, footswitches and MIDI learn."),
+    routes,
+    el("div", {style: {display: "flex", gap: "8px", margin: "10px 0"}},
+      el("button", {onclick: () => send({type: "midi_route_add"})}, "+ Route to the studio"),
+      el("button", {onclick: () => send({type: "midi_route_add", out: 0})}, "+ Route to MIDI out 1"),
+      el("button", {onclick: () => send({type: "midi_route_add", out: 1})}, "+ Route to MIDI out 2")),
+    outs);
+  sheet(box);
+}
+$("#midiBtn").onclick = () => { midiOpen = true; openMidi(); };
+let midiOpen = false;
+$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") midiOpen = false; });
 
 // ---------------------------------------------------------------- tempo
 $("#tempo").onchange = e => send({type: "tempo", bpm: +e.target.value});

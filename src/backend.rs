@@ -16,7 +16,10 @@ pub const MAX_BLOCK: usize = 8192;
 #[cfg(feature = "jack")]
 pub mod jack_io {
     use super::*;
-    use jack::{AudioIn, AudioOut, Client, ClientOptions, Control, MidiIn, Port, PortFlags, ProcessHandler, ProcessScope};
+    use crate::midi::{Router, OUTS};
+    use jack::{AudioIn, AudioOut, Client, ClientOptions, Control, MidiIn, MidiOut, Port, PortFlags, ProcessHandler, ProcessScope, RawMidi};
+    use parking_lot::Mutex;
+    use std::sync::Arc;
 
     pub struct Io {
         engine: Engine,
@@ -26,6 +29,10 @@ pub mod jack_io {
         sends: Vec<[Port<AudioOut>; 2]>,
         rets: Vec<[Port<AudioIn>; 2]>,
         midi: Port<MidiIn>,
+        midi_outs: Vec<Port<MidiOut>>,
+        router: Arc<Mutex<Router>>,
+        /// Messages routed to the studio this block (no allocation in the callback).
+        routed: Vec<([u8; 3], u8)>,
         inserts: Box<Inserts>,
     }
 
@@ -41,7 +48,46 @@ pub mod jack_io {
                 }
             }
             let ins: [&[f32]; INPUTS] = [self.inputs[0].as_slice(ps), self.inputs[1].as_slice(ps), self.inputs[2].as_slice(ps), self.inputs[3].as_slice(ps)];
-            let midi = self.midi.iter(ps).map(|m| m.bytes);
+            // MIDI through the MIDI page's routes: to the studio, or out to synths
+            self.routed.clear();
+            {
+                let (a, b) = self.midi_outs.split_at_mut(1);
+                let mut writers = [a[0].writer(ps), b[0].writer(ps)];
+                let routed = &mut self.routed;
+                match self.router.try_lock() {
+                    Some(mut r) => {
+                        for ev in self.midi.iter(ps) {
+                            let t = ev.time;
+                            r.route(
+                                ev.bytes,
+                                &mut |m| {
+                                    if m.len() <= 3 && routed.len() < routed.capacity() {
+                                        let mut x = [0u8; 3];
+                                        x[..m.len()].copy_from_slice(m);
+                                        routed.push((x, m.len() as u8));
+                                    }
+                                },
+                                &mut |n, m| {
+                                    if let Some(w) = writers.get_mut(n) {
+                                        let _ = w.write(&RawMidi { time: t, bytes: m });
+                                    }
+                                },
+                            );
+                        }
+                    }
+                    // the routes are being changed this instant: everything goes to the studio
+                    None => {
+                        for ev in self.midi.iter(ps) {
+                            if ev.bytes.len() <= 3 && routed.len() < routed.capacity() {
+                                let mut x = [0u8; 3];
+                                x[..ev.bytes.len()].copy_from_slice(ev.bytes);
+                                routed.push((x, ev.bytes.len() as u8));
+                            }
+                        }
+                    }
+                }
+            }
+            let midi = self.routed.iter().map(|(m, n)| &m[..*n as usize]);
             let ip: *mut Inserts = &mut *self.inserts;
             let (ol, or) = (self.out_l.as_mut_slice(ps), self.out_r.as_mut_slice(ps));
             self.engine.process(&ins, ol, or, midi, ip);
@@ -66,7 +112,7 @@ pub mod jack_io {
         Ok(client)
     }
 
-    pub fn start(client: Client, engine: Engine, autoconnect: bool) -> Result<Running, String> {
+    pub fn start(client: Client, engine: Engine, autoconnect: bool, router: Arc<Mutex<Router>>) -> Result<Running, String> {
         let reg_in = |c: &Client, n: &str| c.register_port(n, AudioIn::default()).map_err(|e| e.to_string());
         let reg_out = |c: &Client, n: &str| c.register_port(n, AudioOut::default()).map_err(|e| e.to_string());
         let mut inputs = vec![];
@@ -82,8 +128,12 @@ pub mod jack_io {
             rets.push([reg_in(&client, &format!("insert{k}_return_L"))?, reg_in(&client, &format!("insert{k}_return_R"))?]);
         }
         let midi = client.register_port("midi_in", MidiIn::default()).map_err(|e| e.to_string())?;
+        let mut midi_outs = vec![];
+        for n in 1..=OUTS {
+            midi_outs.push(client.register_port(&format!("midi_out_{n}"), MidiOut::default()).map_err(|e| e.to_string())?);
+        }
         let me = client.name().to_string();
-        let io = Io { engine, inputs, out_l, out_r, sends, rets, midi, inserts: Box::new(Inserts::new(MAX_BLOCK)) };
+        let io = Io { engine, inputs, out_l, out_r, sends, rets, midi, midi_outs, router, routed: Vec::with_capacity(512), inserts: Box::new(Inserts::new(MAX_BLOCK)) };
         let active = client.activate_async((), io).map_err(|e| e.to_string())?;
         if autoconnect {
             let c = active.as_client();
@@ -216,7 +266,7 @@ pub mod native {
         Ok(cfg.sample_rate().0 as f32)
     }
 
-    pub fn start(mut engine: Engine) -> Result<Running, String> {
+    pub fn start(mut engine: Engine, router: std::sync::Arc<parking_lot::Mutex<crate::midi::Router>>) -> Result<Running, String> {
         let host = cpal::default_host();
         let out_dev = host.default_output_device().ok_or("No audio output device")?;
         let out_cfg = out_dev.default_output_config().map_err(|e| e.to_string())?;
@@ -280,9 +330,24 @@ pub mod native {
                     continue;
                 }
                 let tx = midi_tx.clone();
+                let router = router.clone();
+                // MIDI arrives on midir's thread, so the routes run here, not in the audio callback
                 if let Ok(c) = mi.connect(&port, "Ouroboros Studio in", move |_, msg, _| {
-                    if msg.len() == 3 {
-                        let _ = tx.lock().push([msg[0], msg[1], msg[2]]);
+                    let mut outs: Vec<(usize, Vec<u8>)> = vec![];
+                    let mut r = router.lock();
+                    r.route(
+                        msg,
+                        &mut |m| {
+                            if m.len() <= 3 {
+                                let mut x = [0u8; 3];
+                                x[..m.len()].copy_from_slice(m);
+                                let _ = tx.lock().push(x);
+                            }
+                        },
+                        &mut |n, m| outs.push((n, m.to_vec())),
+                    );
+                    for (n, m) in outs {
+                        r.send_out(n, &m);
                     }
                 }, ()) {
                     midi.push(c);
