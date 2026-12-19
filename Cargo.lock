@@ -3025,6 +3025,7 @@ checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
 [[package]]
 name = "tae-core"
 version = "0.3.0"
+source = "git+https://github.com/anotherwildo/tae-control#da217d5aa61e10075be09586bf35a6ffb3e3fc2d"
 dependencies = [
  "alsa 0.9.1",
  "midir",
