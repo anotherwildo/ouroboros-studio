@@ -2326,7 +2326,7 @@ dependencies = [
 [[package]]
 name = "ouroboros-engine"
 version = "0.2.0"
-source = "git+https://github.com/anotherwildo/ouroboros?branch=main#1710cbe7942e69ddf1880fa79f9cfa2a4120703f"
+source = "git+https://github.com/anotherwildo/ouroboros?branch=main#130630c090a345a025a041aee11eefea4f4a469e"
 dependencies = [
  "beatpad-core",
  "hound",
