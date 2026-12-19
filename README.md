@@ -23,8 +23,12 @@ song timeline come next (see the Ouroboros Studio plan).
   its own heel and toe positions. Learn its MIDI CC, or move the on-screen pedal.
   Volume, wah and pitch-bend pedals go on it automatically.
 - **Footswitches**: any pedal can be learnt to a MIDI CC from any controller (64–127 on, 0–63 off).
-- **Rooms**: Guitar, Bass, Keys and Vocals to start, each with its own input
-  (In 1–4 or a stereo pair), level, mute and board. Add more with +.
+- **Rooms**: Guitar, Bass, Keys, Vocals and Drums to start, each with its own
+  input (In 1–4 or a stereo pair), level, mute and board. Add more with +.
+- **Drums room**: BeatPad's drum machine (`beatpad-core`, through Ouroboros's
+  rhythm guide) at the front of the board, in time with the studio's tempo:
+  patterns, BeatPad's kits (and kits you saved in BeatPad), level, and the room's
+  pedals after it. The **Drums** pedal works in any room and in the plugin too.
 
 ## The pedalboard as a plugin
 
@@ -51,6 +55,7 @@ workflow builds the macOS version and attaches it to each `v*` release.
 
 | Group | Pedals |
 |---|---|
+| Instruments | Drums (BeatPad's engine) |
 | Utility | Tuner (mutes while tuning), volume |
 | Dynamics | Noise gate, compressor |
 | Drive | Overdrive, fuzz, and ten circuits: Triangle Sustainer (Big Muff), Fuzz Station (BOSS FZ, with octave), Orange Box (DS-1), Rodent (RAT, with clipping-diode choice), Green Drive (Tube Screamer), Dawn Bloom (Morning Glory), Delta Drive (Riverside), MOSFET Distortion (Mostortion), Natural Drive (ODR-1), Gilded Drive (Klon) |
@@ -138,7 +143,7 @@ The studio uses each app's own engine instead of copies:
 | Crate | From | Used for |
 |---|---|---|
 | `ouroboros-engine` | [ouroboros](https://github.com/anotherwildo/ouroboros) | Ouroboros's effects (the looper rooms next) |
-| `beatpad-core` | [beatpad](https://github.com/anotherwildo/beatpad) | through ouroboros-engine; the Drums room next |
+| `beatpad-core` | [beatpad](https://github.com/anotherwildo/beatpad) | the Drums room and Drums pedal (through ouroboros-engine) |
 | `tae-core` | [tae-control](https://github.com/anotherwildo/tae-control) | the TAE pedal |
 | `midi-bridge-core` | [midi-bridge](https://github.com/anotherwildo/midi-bridge) | the MIDI routing page (next) |
 

@@ -64,7 +64,7 @@ pub struct Built {
 /// so the preset isn't lost.
 pub fn build_slot(st: &mut SlotState, env: &Env, max_block: usize) -> Built {
     let mut tuner = None;
-    let pedal: Box<dyn Pedal> = match catalog::build(&st.kind, st.file.as_deref(), env) {
+    let pedal: Box<dyn Pedal> = match catalog::build_with(&st.kind, st.file.as_deref(), &st.params, env) {
         Ok(mut b) => {
             st.specs = b.specs;
             if st.name.is_empty() {

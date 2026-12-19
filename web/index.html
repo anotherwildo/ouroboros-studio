@@ -441,7 +441,7 @@ function live() {
     if (rd) {
       set(`gr-${s.id}`, rd.reduction_db / 20 * 100);
       const led = document.getElementById(`led-${s.id}`);
-      if (led && s.on && /wah|env_filter|mod:|volume|tremolo/.test(s.kind)) led.style.opacity = .35 + .65 * rd.activity;
+      if (led && s.on && /wah|env_filter|mod:|volume|tremolo|drums/.test(s.kind)) led.style.opacity = .35 + .65 * rd.activity;
       if (s.kind === "outboard") {
         const e = document.getElementById(`ob-${s.id}`);
         if (e && rd.value !== null && rd.value !== undefined) {
@@ -522,7 +522,7 @@ function openCatalog(roomId) {
     const term = q.value.toLowerCase();
     const cats = {};
     for (const e of S.catalog) if (!term || (e.name + e.category + e.blurb).toLowerCase().includes(term)) (cats[e.category] = cats[e.category] || []).push(e);
-    const order = ["Utility", "Dynamics", "Drive", "Filter", "Pitch", "Modulation", "Delay", "Reverb", "Amp & cab", "Rack", "Real gear", "Plugins", "Ouroboros FX"];
+    const order = ["Instruments", "Utility", "Dynamics", "Drive", "Filter", "Pitch", "Modulation", "Delay", "Reverb", "Amp & cab", "Rack", "Real gear", "Plugins", "Ouroboros FX"];
     for (const c of Object.keys(cats).sort((a, b) => order.indexOf(a) - order.indexOf(b))) {
       body.append(el("div", {class: "cat"}, el("h4", {}, c), el("div", {class: "grid"}, cats[c].map(e =>
         el("button", {class: "item", onclick: () => choose(e)}, el("span", {class: "sw8", style: {background: e.color}}), el("span", {}, el("b", {}, e.name), el("span", {}, e.blurb)))))));

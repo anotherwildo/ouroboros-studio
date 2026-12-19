@@ -21,17 +21,20 @@ pub struct ParamSpec {
     pub default: f32,
     #[serde(flatten)]
     pub look: Look,
+    /// Changing it rebuilds the pedal off the audio thread (a drum kit's sounds).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebuild: bool,
 }
 
 impl ParamSpec {
     pub fn knob(key: &str, label: &str, min: f32, max: f32, default: f32, unit: &str) -> Self {
-        Self { key: key.into(), label: label.into(), default, look: Look::Knob { min, max, unit: unit.into(), log: false } }
+        Self { key: key.into(), label: label.into(), default, look: Look::Knob { min, max, unit: unit.into(), log: false }, rebuild: false }
     }
     pub fn log_knob(key: &str, label: &str, min: f32, max: f32, default: f32, unit: &str) -> Self {
-        Self { key: key.into(), label: label.into(), default, look: Look::Knob { min, max, unit: unit.into(), log: true } }
+        Self { key: key.into(), label: label.into(), default, look: Look::Knob { min, max, unit: unit.into(), log: true }, rebuild: false }
     }
     pub fn switch(key: &str, label: &str, on: bool) -> Self {
-        Self { key: key.into(), label: label.into(), default: if on { 1.0 } else { 0.0 }, look: Look::Switch }
+        Self { key: key.into(), label: label.into(), default: if on { 1.0 } else { 0.0 }, look: Look::Switch, rebuild: false }
     }
     pub fn choice(key: &str, label: &str, options: &[&str], default: usize) -> Self {
         Self {
@@ -39,7 +42,14 @@ impl ParamSpec {
             label: label.into(),
             default: default as f32,
             look: Look::Choice { options: options.iter().map(|s| s.to_string()).collect() },
+            rebuild: false,
         }
+    }
+
+    /// Mark a control whose change needs the pedal rebuilt (off the audio thread).
+    pub fn rebuilds(mut self) -> Self {
+        self.rebuild = true;
+        self
     }
 
     pub fn clamp(&self, v: f32) -> f32 {
