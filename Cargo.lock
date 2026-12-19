@@ -2357,9 +2357,11 @@ name = "ouroboros-studio"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "cpal",
  "futures-util",
  "hound",
  "jack 0.13.5",
+ "midir",
  "ouroboros-pedals",
  "parking_lot 0.12.5",
  "rtrb 0.3.6",
@@ -3023,9 +3025,10 @@ checksum = "38e2e59f9899319b8392d162b49e5c1aa92bea310f46378de43eba6e47f5aebb"
 [[package]]
 name = "tae-core"
 version = "0.3.0"
-source = "git+https://github.com/anotherwildo/tae-control#ca8b99bbc3264c775437d9ac05cf474b7d2a352d"
+source = "git+https://github.com/anotherwildo/tae-control#da217d5aa61e10075be09586bf35a6ffb3e3fc2d"
 dependencies = [
  "alsa 0.9.1",
+ "midir",
  "serde",
 ]
 

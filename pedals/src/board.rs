@@ -382,8 +382,32 @@ impl Engine {
         }
     }
 
-    /// Process one block. `inputs` are the interface inputs; MIDI messages are raw bytes.
+    /// Process one block. `inputs` are the interface inputs; MIDI messages are
+    /// raw bytes. A block longer than the engine's `max_block` is processed in pieces.
     pub fn process<'a>(&mut self, inputs: &[&[f32]], out_l: &mut [f32], out_r: &mut [f32], midi: impl Iterator<Item = &'a [u8]>, inserts: *mut Inserts) {
+        let total = out_l.len().min(out_r.len());
+        if total <= self.max_block {
+            return self.process_block(inputs, out_l, out_r, midi, inserts);
+        }
+        let mut midi = Some(midi);
+        let mut start = 0;
+        while start < total {
+            let n = (total - start).min(self.max_block);
+            let mut parts: [&[f32]; 8] = [&[]; 8];
+            for (k, x) in inputs.iter().take(8).enumerate() {
+                parts[k] = &x[start.min(x.len())..(start + n).min(x.len())];
+            }
+            let ins = &parts[..inputs.len().min(8)];
+            let (l, r) = (&mut out_l[start..start + n], &mut out_r[start..start + n]);
+            match midi.take() {
+                Some(m) => self.process_block(ins, l, r, m, inserts),
+                None => self.process_block(ins, l, r, std::iter::empty(), inserts),
+            }
+            start += n;
+        }
+    }
+
+    fn process_block<'a>(&mut self, inputs: &[&[f32]], out_l: &mut [f32], out_r: &mut [f32], midi: impl Iterator<Item = &'a [u8]>, inserts: *mut Inserts) {
         while let Ok(c) = self.rx.pop() {
             self.apply(c);
         }
@@ -406,9 +430,12 @@ impl Engine {
         let ctx = Ctx { sr: self.sr, tempo: self.tempo, beat: self.beat, inserts };
         let fade_step = n as f32 / (0.006 * self.sr);
         for room in self.rooms.iter_mut() {
+            if room.buf[0].len() < n || room.slots.iter().any(|s| s.dry[0].len() < n) {
+                continue; // built for smaller blocks than the host sends: stay silent, never crash
+            }
             let [bl, br] = &mut room.buf;
             let (bl, br) = (&mut bl[..n], &mut br[..n]);
-            let get = |i: usize| inputs.get(i).map(|b| &b[..n]);
+            let get = |i: usize| inputs.get(i).filter(|b| b.len() >= n).map(|b| &b[..n]);
             match room.input {
                 InputSel::Mono(i) => match get(i) {
                     Some(x) => {
@@ -563,5 +590,31 @@ mod tests {
             }
         }
         assert!(got_param);
+    }
+}
+
+#[cfg(test)]
+mod block_tests {
+    use super::*;
+    use crate::builtin::Overdrive;
+
+    /// A host block bigger than the engine's maximum is split, not a crash.
+    #[test]
+    fn long_blocks_are_split() {
+        let sr = 48000.0;
+        let (mut e, mut remote) = Engine::new(sr, 256);
+        remote.send(Cmd::AddRoom(Room::new(1, InputSel::Mono(0), sr, 256)));
+        remote.send(Cmd::Insert { room: 1, at: 0, slot: Slot::new(1, true, Box::new(Overdrive::new(sr)), 256) });
+        let x: Vec<f32> = (0..4410).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        let mut l = vec![0.0; 4410];
+        let mut r = vec![0.0; 4410];
+        e.process(&[&x], &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
+        assert!(l[4000..].iter().any(|v| v.abs() > 0.01));
+        // a room built for smaller blocks than the engine's stays silent instead of crashing
+        let (mut e2, mut r2) = Engine::new(sr, 1024);
+        r2.send(Cmd::AddRoom(Room::new(1, InputSel::Mono(0), sr, 256)));
+        let x2 = vec![0.1f32; 1024];
+        let (mut a, mut b) = (vec![0.0; 1024], vec![0.0; 1024]);
+        e2.process(&[&x2], &mut a, &mut b, std::iter::empty(), std::ptr::null_mut());
     }
 }

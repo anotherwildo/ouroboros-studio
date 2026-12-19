@@ -304,7 +304,7 @@ impl Studio {
             self.tae = Some(if std::env::var("TAE_DEMO").is_ok() {
                 tae_core::Controller::start_demo()
             } else {
-                tae_core::Controller::start_alsa("Ouroboros Studio")
+                tae_core::Controller::start_native("Ouroboros Studio")
             });
         }
     }

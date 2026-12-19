@@ -27,6 +27,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 futures-util = "0.3"
 parking_lot = "0.12"
 jack = { version = "0.13", optional = true }
+# CoreAudio/CoreMIDI on macOS (and ALSA on Linux with --backend native)
+cpal = "0.15"
+midir = "0.9"
 tae-core = { git = "https://github.com/anotherwildo/tae-control", optional = true }  # with ALSA: the TAE pedal's MIDI link
 
 # nih_plug_egui with Ouroboros's one change (no sRGB framebuffer request), so
