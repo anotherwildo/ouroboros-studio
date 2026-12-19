@@ -95,7 +95,7 @@ CLAP and VST3 plugins):
 
 - **Fedora:** `sudo dnf copr enable anotherwildo/apps && sudo dnf install ouroboros-studio`
 - **Debian 13 and Ubuntu 26.04:** add [Wildo's apt repository](https://github.com/anotherwildo/Packages#install), then `sudo apt install ouroboros-studio`
-- **Arch:** `yay -S ouroboros-studio`
+- **Arch:** the AUR package is on the way; until then, build it from source (below)
 - **macOS:** the pedalboard (app, CLAP and VST3, for Apple Silicon and Intel)
   is on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases).
   The studio itself builds from source on a Mac (below).
