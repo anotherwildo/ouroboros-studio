@@ -83,9 +83,26 @@ cargo build --release
 ./target/release/ouroboros-studio render "My board" in.wav out.wav   # run a board preset over a file
 ```
 
-Options: `--port 7878`, `--bind 0.0.0.0`, `--home DIR`, `--no-autoconnect`.
+Options: `--port 7878`, `--bind 0.0.0.0`, `--home DIR`, `--no-autoconnect`,
+`--backend native` (CoreAudio/ALSA; the default when built without JACK).
 Build needs `jack-audio-connection-kit-devel lilv-devel alsa-lib-devel` on Fedora
 (`libjack-jackd2-dev liblilv-dev libasound2-dev` on Debian).
+
+### On a Mac
+
+The studio runs natively on macOS through CoreAudio and CoreMIDI (your default
+audio input and output, and every MIDI input). The TAE pedal reaches the unit
+over USB MIDI. JACK and LV2 are Linux-only, so build without them:
+
+```sh
+cargo build --release --no-default-features --features tae
+./target/release/ouroboros-studio        # then open http://localhost:7878
+```
+
+On Linux, `--backend native` uses the same backend through ALSA instead of JACK.
+The outboard inserts need JACK's extra ports, so on the native backend the
+outboard pedal passes the sound straight through. Want just the pedalboard on a
+Mac? The plugin's macOS build has a standalone app.
 
 ### In a container
 

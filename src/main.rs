@@ -2,6 +2,7 @@
 //!
 //!   ouroboros-studio                 run on PipeWire/JACK, UI on port 7878
 //!   ouroboros-studio --demo          no audio device; a built-in player strums into the rooms
+//!   ouroboros-studio --backend native   CoreAudio/CoreMIDI (the default on macOS), or ALSA on Linux
 //!   ouroboros-studio render BOARD IN.wav OUT.wav   run a saved board preset over a file
 
 use ouroboros_studio::backend;
@@ -21,8 +22,7 @@ fn home(args: &[String]) -> PathBuf {
     if let Ok(p) = std::env::var("OUROBOROS_STUDIO_HOME") {
         return PathBuf::from(p);
     }
-    let h = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-    PathBuf::from(h).join("Music").join("Ouroboros Studio")
+    ouroboros_pedals::preset::library()
 }
 
 fn arg(args: &[String], name: &str) -> Option<String> {
@@ -43,15 +43,32 @@ async fn main() {
     let port: u16 = arg(&args, "--port").and_then(|p| p.parse().ok()).unwrap_or(7878);
     let bind = arg(&args, "--bind").unwrap_or_else(|| "0.0.0.0".into());
     let demo = args.iter().any(|a| a == "--demo");
+    // JACK/PipeWire where it's built in (Linux), otherwise the native backend
+    let native = arg(&args, "--backend").map(|b| b == "native").unwrap_or(!cfg!(feature = "jack"));
     let autoconnect = !args.iter().any(|a| a == "--no-autoconnect");
 
     #[cfg(feature = "jack")]
     let _running;
+    let _native;
     let studio = if demo {
         let sr = 48000.0;
         let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
-        let st = Studio::new(sr, 256, home, remote, true);
+        let st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
         backend::start_demo(engine, sr);
+        st
+    } else if native {
+        let sr = backend::native::sample_rate().unwrap_or_else(|e| {
+            eprintln!("{e}\nStart with --demo to try the studio without audio.");
+            std::process::exit(2);
+        });
+        let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
+        let st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
+        let r = backend::native::start(engine).unwrap_or_else(|e| {
+            eprintln!("Couldn't start the audio: {e}");
+            std::process::exit(2);
+        });
+        eprintln!("{}", r.info);
+        _native = r;
         st
     } else {
         #[cfg(feature = "jack")]
@@ -66,7 +83,7 @@ async fn main() {
             let sr = client.sample_rate() as f32;
             let block = client.buffer_size() as usize;
             let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
-            let st = Studio::new(sr, block.max(64), home, remote, true);
+            let st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
             _running = backend::jack_io::start(client, engine, autoconnect).unwrap_or_else(|e| {
                 eprintln!("{e}");
                 std::process::exit(2);

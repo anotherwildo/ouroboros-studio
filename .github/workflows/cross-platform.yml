@@ -33,3 +33,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev liblilv-dev libasound2-dev lv2-dev mda-lv2
       - run: cargo test --release -p ouroboros-studio -p ouroboros-pedals
+
+  studio-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # CoreAudio and CoreMIDI; no JACK or LV2 on a Mac
+      - run: cargo build --release -p ouroboros-studio --no-default-features --features tae
+      - name: Starts and serves the UI
+        run: |
+          OUROBOROS_STUDIO_HOME=$RUNNER_TEMP/studio ./target/release/ouroboros-studio --demo --port 7878 & pid=$!
+          sleep 5
+          curl -sf localhost:7878/api/state | python3 -c "import json,sys; s=json.load(sys.stdin); print(len(s['catalog']), 'pedals,', len(s['rooms']), 'rooms')"
+          kill $pid

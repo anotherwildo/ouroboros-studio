@@ -191,3 +191,177 @@ impl Pluck {
         a
     }
 }
+
+/// The native backend: CoreAudio and CoreMIDI on macOS, ALSA on Linux (through
+/// cpal and midir). The default audio input and output, and every MIDI input.
+/// No insert sends and returns: the outboard pedal passes the sound through.
+pub mod native {
+    use super::*;
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{FromSample, Sample, SampleFormat, SizedSample};
+
+    pub struct Running {
+        _input: Option<cpal::Stream>,
+        _output: cpal::Stream,
+        _midi: Vec<midir::MidiInputConnection<()>>,
+        pub sr: f32,
+        pub info: String,
+    }
+
+    /// The sample rate the default output runs at (build the engine with it).
+    pub fn sample_rate() -> Result<f32, String> {
+        let host = cpal::default_host();
+        let out = host.default_output_device().ok_or("No audio output device")?;
+        let cfg = out.default_output_config().map_err(|e| e.to_string())?;
+        Ok(cfg.sample_rate().0 as f32)
+    }
+
+    pub fn start(mut engine: Engine) -> Result<Running, String> {
+        let host = cpal::default_host();
+        let out_dev = host.default_output_device().ok_or("No audio output device")?;
+        let out_cfg = out_dev.default_output_config().map_err(|e| e.to_string())?;
+        let sr = out_cfg.sample_rate();
+        let out_ch = out_cfg.channels() as usize;
+
+        // input → audio callback, through a ring (the output callback does the work)
+        let (mut in_tx, mut in_rx) = rtrb::RingBuffer::<f32>::new(MAX_BLOCK * INPUTS * 4);
+        let mut in_ch = 0usize;
+        let input = match host.default_input_device() {
+            Some(dev) => {
+                let mut cfg = dev.default_input_config().map_err(|e| e.to_string())?;
+                // ask for the output's rate if the input runs at another one
+                if cfg.sample_rate() != sr {
+                    if let Ok(mut it) = dev.supported_input_configs() {
+                        if let Some(c) = it.find(|c| c.min_sample_rate() <= sr && c.max_sample_rate() >= sr) {
+                            cfg = c.with_sample_rate(sr);
+                        }
+                    }
+                }
+                in_ch = cfg.channels() as usize;
+                let n = in_ch.min(INPUTS);
+                let fmt = cfg.sample_format();
+                let config: cpal::StreamConfig = cfg.into();
+                let err = |e| eprintln!("audio input: {e}");
+                fn feed<T: Sample>(data: &[T], ch: usize, n: usize, tx: &mut rtrb::Producer<f32>)
+                where
+                    f32: FromSample<T>,
+                {
+                    for frame in data.chunks(ch) {
+                        if tx.slots() < INPUTS {
+                            return; // the output side stalled: drop rather than block
+                        }
+                        for i in 0..INPUTS {
+                            let _ = tx.push(if i < n { f32::from_sample(frame[i]) } else { 0.0 });
+                        }
+                    }
+                }
+                let stream = match fmt {
+                    SampleFormat::F32 => dev.build_input_stream(&config, move |d: &[f32], _: &_| feed(d, in_ch, n, &mut in_tx), err, None),
+                    SampleFormat::I16 => dev.build_input_stream(&config, move |d: &[i16], _: &_| feed(d, in_ch, n, &mut in_tx), err, None),
+                    SampleFormat::I32 => dev.build_input_stream(&config, move |d: &[i32], _: &_| feed(d, in_ch, n, &mut in_tx), err, None),
+                    other => return Err(format!("Unsupported input format {other}")),
+                }
+                .map_err(|e| e.to_string())?;
+                Some(stream)
+            }
+            None => None,
+        };
+
+        // MIDI: every input port, into the audio callback
+        let (midi_tx, mut midi_rx) = rtrb::RingBuffer::<[u8; 3]>::new(1024);
+        let midi_tx = std::sync::Arc::new(parking_lot::Mutex::new(midi_tx));
+        let mut midi = vec![];
+        if let Ok(m) = midir::MidiInput::new("Ouroboros Studio") {
+            for port in m.ports() {
+                let Ok(mut mi) = midir::MidiInput::new("Ouroboros Studio") else { continue };
+                mi.ignore(midir::Ignore::All);
+                let name = mi.port_name(&port).unwrap_or_default();
+                if name.contains("Ouroboros Studio") {
+                    continue;
+                }
+                let tx = midi_tx.clone();
+                if let Ok(c) = mi.connect(&port, "Ouroboros Studio in", move |_, msg, _| {
+                    if msg.len() == 3 {
+                        let _ = tx.lock().push([msg[0], msg[1], msg[2]]);
+                    }
+                }, ()) {
+                    midi.push(c);
+                }
+            }
+        }
+
+        let fmt = out_cfg.sample_format();
+        let config: cpal::StreamConfig = out_cfg.into();
+        let mut ins = [vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK]];
+        let mut l = vec![0.0f32; MAX_BLOCK];
+        let mut r = vec![0.0f32; MAX_BLOCK];
+        let mut msgs: Vec<[u8; 3]> = Vec::with_capacity(1024);
+        let render = move |frames: usize, write: &mut dyn FnMut(usize, f32, f32)| {
+            msgs.clear();
+            while let Ok(m) = midi_rx.pop() {
+                msgs.push(m);
+            }
+            let mut done = 0;
+            while done < frames {
+                let n = (frames - done).min(MAX_BLOCK);
+                for i in 0..n {
+                    for c in 0..INPUTS {
+                        ins[c][i] = in_rx.pop().unwrap_or(0.0);
+                    }
+                }
+                let refs: [&[f32]; INPUTS] = [&ins[0][..n], &ins[1][..n], &ins[2][..n], &ins[3][..n]];
+                let m: &[[u8; 3]] = if done == 0 { &msgs } else { &[] };
+                engine.process(&refs, &mut l[..n], &mut r[..n], m.iter().map(|x| &x[..]), std::ptr::null_mut());
+                for i in 0..n {
+                    write(done + i, l[i], r[i]);
+                }
+                done += n;
+            }
+        };
+        fn out_stream<T: SizedSample + FromSample<f32>>(
+            dev: &cpal::Device,
+            config: &cpal::StreamConfig,
+            ch: usize,
+            mut render: impl FnMut(usize, &mut dyn FnMut(usize, f32, f32)) + Send + 'static,
+        ) -> Result<cpal::Stream, cpal::BuildStreamError> {
+            dev.build_output_stream(
+                config,
+                move |data: &mut [T], _: &_| {
+                    let frames = data.len() / ch;
+                    render(frames, &mut |i, a, b| {
+                        let f = &mut data[i * ch..(i + 1) * ch];
+                        f[0] = T::from_sample(a);
+                        if ch > 1 {
+                            f[1] = T::from_sample(b);
+                        }
+                        for x in f.iter_mut().skip(2) {
+                            *x = T::from_sample(0.0f32);
+                        }
+                    });
+                },
+                |e| eprintln!("audio output: {e}"),
+                None,
+            )
+        }
+        let output = match fmt {
+            SampleFormat::F32 => out_stream::<f32>(&out_dev, &config, out_ch, render),
+            SampleFormat::I16 => out_stream::<i16>(&out_dev, &config, out_ch, render),
+            SampleFormat::I32 => out_stream::<i32>(&out_dev, &config, out_ch, render),
+            other => return Err(format!("Unsupported output format {other}")),
+        }
+        .map_err(|e| e.to_string())?;
+        if let Some(i) = &input {
+            i.play().map_err(|e| e.to_string())?;
+        }
+        output.play().map_err(|e| e.to_string())?;
+        let info = format!(
+            "Audio: {} Hz, out \"{}\", in \"{}\" ({} ch), {} MIDI input(s)",
+            sr.0,
+            out_dev.name().unwrap_or_default(),
+            host.default_input_device().and_then(|d| d.name().ok()).unwrap_or_else(|| "none".into()),
+            in_ch,
+            midi.len()
+        );
+        Ok(Running { _input: input, _output: output, _midi: midi, sr: sr.0 as f32, info })
+    }
+}
