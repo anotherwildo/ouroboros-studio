@@ -57,7 +57,7 @@ jobs:
           out="dist/Ouroboros Pedalboard"
           mkdir -p "$out"
           cp -R target/bundled/*.clap target/bundled/*.vst3 "$out/"
-          [ -d "target/bundled/Ouroboros Pedalboard.app" ] && cp -R "target/bundled/Ouroboros Pedalboard.app" "$out/"
+          cp -R "target/bundled/Ouroboros Pedalboard.app" "$out/"
           # ad-hoc signatures: Apple Silicon won't run unsigned code at all
           for f in "$out"/*; do codesign --force --deep -s - "$f"; done
           lipo -info "$out/Ouroboros Pedalboard.clap/Contents/MacOS/Ouroboros Pedalboard"
@@ -75,12 +75,12 @@ jobs:
           sed -i '' 's/^          //' "$out/README.txt"
           (cd dist && ditto -c -k --keepParent "Ouroboros Pedalboard" "Ouroboros-Pedalboard-$ver-macOS.zip")
           echo "ZIP=dist/Ouroboros-Pedalboard-$ver-macOS.zip" >> $GITHUB_ENV
-      - name: Check it loads
+      - name: Check the app runs
         run: |
           app="dist/Ouroboros Pedalboard/Ouroboros Pedalboard.app/Contents/MacOS/Ouroboros Pedalboard"
-          [ -x "$app" ] && "$app" --help | head -5 || echo "no standalone app in the bundle"
-          curl -sL https://github.com/free-audio/clap-validator/releases/download/0.3.2/clap-validator-0.3.2-macos-universal.tar.gz | tar xz
-          ./clap-validator validate "dist/Ouroboros Pedalboard/Ouroboros Pedalboard.clap" || true
+          lipo -info "$app"
+          # GitHub's Macs have no GPU, so this checks the program starts, not its window
+          "$app" --help | grep -q -- "--backend"
       - uses: actions/upload-artifact@v4
         with:
           name: Ouroboros-Pedalboard-macOS

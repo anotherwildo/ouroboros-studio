@@ -9,8 +9,10 @@ repository = "https://github.com/anotherwildo/ouroboros-studio"
 [lib]
 crate-type = ["cdylib", "lib"]
 
+# nih-plug's bundler looks for the package name with underscores (and makes
+# "Ouroboros Pedalboard.app" from it on macOS)
 [[bin]]
-name = "ouroboros-pedalboard"
+name = "ouroboros_pedalboard"
 path = "src/main.rs"
 
 [dependencies]
