@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ouroboros Pedalboard
+GenericName=Pedalboard
+Comment=A virtual pedalboard: drives, modulation, delays, reverbs, amps and cabs
+Exec=ouroboros-pedalboard
+Icon=ouroboros-pedalboard
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=pedalboard;effects;guitar;amp;reverb;delay;fuzz;

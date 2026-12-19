@@ -88,6 +88,21 @@ Four stereo inserts: `insertN_send_L/R` go to interface outputs, and
 the board, wire the ports in qpwgraph, then press **Measure round trip** and
 **Use it**: the dry signal is delayed by the measured time so blends stay in phase.
 
+## Install
+
+One package has both the studio and the pedalboard (its standalone app and the
+CLAP and VST3 plugins):
+
+- **Fedora:** `sudo dnf copr enable anotherwildo/apps && sudo dnf install ouroboros-studio`
+- **Debian 13 and Ubuntu 26.04:** add [Wildo's apt repository](https://github.com/anotherwildo/Packages#install), then `sudo apt install ouroboros-studio`
+- **Arch:** `yay -S ouroboros-studio`
+- **macOS:** the pedalboard (app, CLAP and VST3, for Apple Silicon and Intel)
+  is on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases).
+  The studio itself builds from source on a Mac (below).
+
+**Ouroboros Studio** in the app menu starts the studio and opens it in your
+browser. Choosing it again while the studio runs just opens the browser.
+
 ## Run it
 
 ```sh
@@ -97,7 +112,7 @@ cargo build --release
 ./target/release/ouroboros-studio render "My board" in.wav out.wav   # run a board preset over a file
 ```
 
-Options: `--port 7878`, `--bind 0.0.0.0`, `--home DIR`, `--no-autoconnect`,
+Options: `--open` (also open the browser), `--port 7878`, `--bind 0.0.0.0`, `--home DIR`, `--no-autoconnect`,
 `--backend native` (CoreAudio/ALSA; the default when built without JACK).
 Build needs `jack-audio-connection-kit-devel lilv-devel alsa-lib-devel` on Fedora
 (`libjack-jackd2-dev liblilv-dev libasound2-dev` on Debian).

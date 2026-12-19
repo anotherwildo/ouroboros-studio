@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ouroboros Studio
+GenericName=Looper studio
+Comment=Rooms of pedalboards and loops, played from your browser
+Exec=ouroboros-studio --open
+Icon=ouroboros-studio
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=looper;pedalboard;effects;guitar;studio;
