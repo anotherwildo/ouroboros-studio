@@ -58,6 +58,10 @@ pub struct BoardPreset {
     /// The names of the pedals the board uses, by pedal number (0 is the first).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pedal_names: Vec<String>,
+    /// The room's acoustic space (studio boards). An expression target on it is
+    /// saved with the position one past the last pedal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<SlotState>,
 }
 
 /// The audio side of a pedal, built from its saved state.

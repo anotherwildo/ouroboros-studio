@@ -21,6 +21,9 @@ pub struct RoomState {
     pub pan: f32,
     pub mute: bool,
     pub slots: Vec<SlotState>,
+    /// The acoustic space, after the pedals (every room has one; off unless chosen).
+    #[serde(default)]
+    pub space: Option<SlotState>,
     /// The room's six loop tracks.
     #[serde(default)]
     pub loops: crate::loops::LoopCfg,
@@ -215,6 +218,26 @@ impl Studio {
             sl.params.insert("decay".into(), 1.2);
         }
         self.resend_room(d);
+        // the Vocals room: a vocal chain in a vocal booth
+        let v = self.s.rooms[3].id;
+        for k in ["vocal_strip", "de_esser", "tune", "rack_comp", "doubler"] {
+            let _ = self.add_pedal(v, k, None, None);
+        }
+        let vr = &mut self.s.rooms[3];
+        for sl in vr.slots.iter_mut() {
+            match sl.kind.as_str() {
+                // in the chain, ready, but off until wanted
+                "tune" | "doubler" => sl.on = false,
+                "rack_comp" => {
+                    sl.params.insert("style".into(), 1.0); // opto: smooth, the vocal classic
+                }
+                _ => {}
+            }
+        }
+        if let Some(sp) = vr.space.as_mut() {
+            sp.on = true; // the vocal booth (the first space)
+        }
+        self.resend_room(v);
         // a starter guitar board
         let g = self.s.rooms[0].id;
         for k in ["tuner", "gate", "drive:green_drive", "mod:chorus", "rack83", "starfield"] {
@@ -277,8 +300,25 @@ impl Studio {
         }
         self.s.rooms[ri].slots = slots;
         self.remote.send(Cmd::ReplaceBoard { room, slots: Box::new(built) });
+        self.resend_space(room);
         self.send_expr();
         self.send_switches();
+    }
+
+    /// Build a room's acoustic space and hand it to the audio thread (rooms from
+    /// older sessions get one, switched off).
+    fn resend_space(&mut self, room: u32) {
+        let Some(ri) = self.s.rooms.iter().position(|r| r.id == room) else { return };
+        if self.s.rooms[ri].space.is_none() {
+            let id = self.id();
+            let mut sp = SlotState::new(id, "space", None);
+            sp.on = false;
+            self.s.rooms[ri].space = Some(sp);
+        }
+        let mut sp = self.s.rooms[ri].space.take().unwrap();
+        let slot = self.build_slot(room, &mut sp);
+        self.s.rooms[ri].space = Some(sp);
+        self.remote.send(Cmd::Space { room, slot: Some(slot) });
     }
 
     fn restore(&mut self, s: Session) {
@@ -323,7 +363,7 @@ impl Studio {
         for (k, p) in self.s.pedals.iter().enumerate() {
             for t in &p.targets {
                 let Some(r) = self.s.rooms.iter().find(|r| r.id == t.room) else { continue };
-                let Some(sl) = r.slots.iter().find(|s| s.id == t.slot) else { continue };
+                let Some(sl) = r.slots.iter().chain(r.space.iter()).find(|s| s.id == t.slot) else { continue };
                 let Some(i) = sl.specs.iter().position(|p| p.key == t.key) else { continue };
                 v.push(ExprAssign::new(t.room, t.slot, i, t.heel, t.toe, sl.specs[i].clone()).from_source(board::pedal_source(k)));
             }
@@ -412,8 +452,11 @@ impl Studio {
     pub fn add_room(&mut self, name: &str, input: InputSel) -> u32 {
         let id = self.id();
         let loops = crate::loops::LoopCfg::default();
-        self.s.rooms.push(RoomState { id, name: name.into(), input, level: 1.0, pan: 0.0, mute: false, slots: vec![], loops: loops.clone() });
+        let mut space = SlotState::new(self.id(), "space", None);
+        space.on = false;
+        self.s.rooms.push(RoomState { id, name: name.into(), input, level: 1.0, pan: 0.0, mute: false, slots: vec![], space: Some(space), loops: loops.clone() });
         self.remote.send(Cmd::AddRoom(Room::new(id, input, self.sr, self.max_block)));
+        self.resend_space(id);
         self.start_loops(id, &loops);
         self.changed();
         id
@@ -462,7 +505,11 @@ impl Studio {
     }
 
     fn slot_mut(&mut self, room: u32, id: u32) -> Option<&mut SlotState> {
-        self.s.rooms.iter_mut().find(|r| r.id == room)?.slots.iter_mut().find(|s| s.id == id)
+        let r = self.s.rooms.iter_mut().find(|r| r.id == room)?;
+        if r.space.as_ref().map(|s| s.id) == Some(id) {
+            return r.space.as_mut();
+        }
+        r.slots.iter_mut().find(|s| s.id == id)
     }
 
     pub fn set(&mut self, room: u32, id: u32, index: usize, value: f32) {
@@ -548,7 +595,10 @@ impl Studio {
                 .targets
                 .iter()
                 .filter(|t| t.room == room)
-                .filter_map(|t| r.slots.iter().position(|s| s.id == t.slot).map(|i| (i, t.key.clone(), t.heel, t.toe)))
+                .filter_map(|t| {
+                    let i = r.slots.iter().position(|s| s.id == t.slot).or_else(|| (r.space.as_ref().map(|s| s.id) == Some(t.slot)).then_some(r.slots.len()))?;
+                    Some((i, t.key.clone(), t.heel, t.toe))
+                })
                 .collect();
             if !mine.is_empty() {
                 names.resize(k + 1, String::new());
@@ -562,7 +612,7 @@ impl Studio {
                 }
             }
         }
-        let p = BoardPreset { slots: r.slots.clone(), expr, macros: vec![], pedals: others, pedal_names: names };
+        let p = BoardPreset { slots: r.slots.clone(), expr, macros: vec![], pedals: others, pedal_names: names, space: r.space.clone() };
         let n = preset::save_board(&self.home, name, &p)?;
         self.message = Some(format!("Saved board preset “{n}”"));
         self.changed();
@@ -576,12 +626,20 @@ impl Studio {
         for s in slots.iter_mut() {
             s.id = self.id();
         }
+        // the board's space comes with it (a board saved without one keeps the room's)
+        let space = match p.space {
+            Some(mut sp) => {
+                sp.id = self.id();
+                Some(sp)
+            }
+            None => self.s.rooms.iter().find(|r| r.id == room).and_then(|r| r.space.clone()),
+        };
         self.retain_targets(|t| t.room != room);
         self.s.switches.retain(|t| t.room != room);
         let all = p.expr.into_iter().map(|(i, k, h, t)| (0, i, k, h, t)).chain(p.pedals);
         let mut added = vec![];
         for (pedal, i, key, heel, toe) in all {
-            let Some(s) = slots.get(i) else { continue };
+            let Some(target) = slots.get(i).map(|s| s.id).or_else(|| (i == slots.len()).then(|| space.as_ref().map(|s| s.id)).flatten()) else { continue };
             if pedal >= board::PEDALS {
                 continue;
             }
@@ -595,13 +653,14 @@ impl Studio {
                 added.push(np.name.clone());
                 self.s.pedals.push(np);
             }
-            self.s.pedals[pedal].targets.push(ExprTarget { room, slot: s.id, key, heel, toe });
+            self.s.pedals[pedal].targets.push(ExprTarget { room, slot: target, key, heel, toe });
         }
         if !added.is_empty() {
             self.send_pedals();
         }
         let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
         r.slots = slots;
+        r.space = space;
         self.resend_room(room);
         self.message = Some(if added.is_empty() {
             format!("Loaded “{name}”")
@@ -1054,7 +1113,11 @@ impl Studio {
                     crate::loops::Quantize::Measure => "measure",
                 };
                 let loops = json!({"quantize": q, "monitor": r.loops.monitor, "levels": r.loops.levels, "pans": r.loops.pans, "footswitches": fs});
-                json!({"id": r.id, "name": r.name, "input": r.input, "level": r.level, "pan": r.pan, "mute": r.mute, "slots": slots, "loops": loops})
+                let space = r.space.as_ref().map(|s| {
+                    let values: Vec<f32> = (0..s.specs.len()).map(|i| s.value(i)).collect();
+                    json!({"id": s.id, "kind": s.kind, "name": s.name, "file": s.file, "on": s.on, "specs": s.specs, "values": values, "note": s.note})
+                });
+                json!({"id": r.id, "name": r.name, "input": r.input, "level": r.level, "pan": r.pan, "mute": r.mute, "slots": slots, "space": space, "loops": loops})
             })
             .collect();
         let catalog: Vec<Entry> = catalog::entries();
@@ -1124,15 +1187,25 @@ mod tests {
         st.action(&json!({"type": "pedal_rename", "pedal": 1, "name": "Delay feet"})).unwrap();
         st.action(&json!({"type": "expr_assign", "pedal": 0, "room": guitar, "id": chorus, "key": "rate", "heel": 0.2, "toe": 0.9})).unwrap();
         st.action(&json!({"type": "expr_assign", "pedal": 1, "room": guitar, "id": delay, "key": "mix", "heel": 0.0, "toe": 0.6})).unwrap();
+        // the guitar room in a hall, on
+        let sp = st.s.rooms[0].space.as_ref().unwrap().id;
+        st.action(&json!({"type": "set", "room": guitar, "id": sp, "index": 0, "value": 3.0})).unwrap();
+        st.action(&json!({"type": "toggle", "room": guitar, "id": sp, "on": true})).unwrap();
+        st.action(&json!({"type": "expr_assign", "pedal": 0, "room": guitar, "id": sp, "key": "mix", "heel": 0.0, "toe": 0.5})).unwrap();
         st.save_board(guitar, "Two pedals").unwrap();
 
         // into another room of the same studio: both pedals get their knobs
         st.load_board(bass, "Two pedals").unwrap();
         let on = |st: &Studio, k: usize, room: u32| st.s.pedals[k].targets.iter().filter(|t| t.room == room).map(|t| (t.key.clone(), t.heel, t.toe)).collect::<Vec<_>>();
-        assert_eq!(on(&st, 0, bass), vec![("rate".to_string(), 0.2, 0.9)]);
+        assert_eq!(on(&st, 0, bass).iter().filter(|t| t.0 == "rate").cloned().collect::<Vec<_>>(), vec![("rate".to_string(), 0.2, 0.9)]);
         assert_eq!(on(&st, 1, bass), vec![("mix".to_string(), 0.0, 0.6)]);
         // the guitar room keeps its own
         assert_eq!(on(&st, 1, guitar).len(), 1);
+        // the space came with the board, with its knob on the pedal
+        let bsp = st.s.rooms[1].space.as_ref().unwrap();
+        assert!(bsp.on);
+        assert_eq!(bsp.params.get("space"), Some(&3.0));
+        assert!(st.s.pedals[0].targets.iter().any(|t| t.room == bass && t.slot == bsp.id && t.key == "mix"));
 
         // into a studio with only one pedal: the second is added, with its name
         let home2 = home.join("other");

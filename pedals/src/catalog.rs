@@ -53,6 +53,10 @@ pub fn entries() -> Vec<Entry> {
         e("tae", "Tube Amp Expander", "Real gear", "", "#111111", "Your BOSS Waza TAE: rigs, cab, mics and effects"),
         e("outboard", "Outboard insert", "Real gear", "", "#5c5c5c", "Send through real gear on your interface and back"),
         e("lv2", "LV2 plugin", "Plugins", "lv2", "#4a4a6a", "Any LV2 effect installed on Chunk"),
+        e("vocal_strip", "Vocal strip", "Vocals", "", "#e8e2d4", "Low cut, mud, presence and air for a voice"),
+        e("de_esser", "De-esser", "Vocals", "", "#b9c4cc", "Tames harsh s and t sounds without dulling the voice"),
+        e("tune", "Tune", "Vocals", "", "#3fa7a0", "Pitch correction to a key and scale, natural to robotic"),
+        e("doubler", "Doubler", "Vocals", "", "#7d6bb0", "Two delayed, detuned voices spread left and right"),
     ];
     for m in drives::Model::ALL {
         v.push(Entry { id: format!("drive:{}", m.id()), name: m.name().into(), category: "Drive", needs: "", color: m.color(), blurb: m.blurb() });
@@ -159,6 +163,19 @@ pub fn build_with(kind: &str, file: Option<&str>, params: &std::collections::BTr
             let name = Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Cabinet".into());
             plain(Box::new(cab), Cab::specs(), &name)
         }
+        "vocal_strip" => plain(Box::new(crate::vocal::VocalStrip::new(sr)), crate::vocal::VocalStrip::specs(), "Vocal strip"),
+        "de_esser" => plain(Box::new(crate::vocal::DeEsser::new(sr)), crate::vocal::DeEsser::specs(), "De-esser"),
+        "tune" => plain(Box::new(crate::vocal::Tune::new(sr)), crate::vocal::Tune::specs(), "Tune"),
+        // a room's acoustic space (not a pedal you add: every room has one)
+        "space" => match file {
+            Some(f) => {
+                let sp = crate::space::Space::with_file(&env.library.join(f), sr)?;
+                let name = Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Your IR".into());
+                plain(Box::new(sp), crate::space::Space::specs(), &name)
+            }
+            None => plain(Box::new(crate::space::Space::new(sr, None)), crate::space::Space::specs(), "Acoustic space"),
+        },
+        "doubler" => plain(Box::new(crate::vocal::Doubler::new(sr)), crate::vocal::Doubler::specs(), "Doubler"),
         #[cfg(feature = "lv2")]
         "lv2" => {
             let uri = file.ok_or("Pick a plugin first")?;
