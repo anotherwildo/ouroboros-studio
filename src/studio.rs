@@ -538,18 +538,31 @@ impl Studio {
 
     pub fn save_board(&mut self, room: u32, name: &str) -> Result<(), String> {
         let r = self.s.rooms.iter().find(|r| r.id == room).ok_or("No such room")?;
-        // board presets keep the first pedal's knobs
-        let expr = self
-            .s
-            .pedals
-            .first()
-            .map(|p| p.targets.as_slice())
-            .unwrap_or(&[])
-            .iter()
-            .filter(|t| t.room == room)
-            .filter_map(|t| r.slots.iter().position(|s| s.id == t.slot).map(|i| (i, t.key.clone(), t.heel, t.toe)))
-            .collect();
-        let p = BoardPreset { slots: r.slots.clone(), expr, macros: vec![] };
+        // every expression pedal's knobs on this board: pedal 1 where the plugin
+        // reads it, the others beside it
+        let mut expr = vec![];
+        let mut others = vec![];
+        let mut names = vec![];
+        for (k, pd) in self.s.pedals.iter().enumerate() {
+            let mine: Vec<_> = pd
+                .targets
+                .iter()
+                .filter(|t| t.room == room)
+                .filter_map(|t| r.slots.iter().position(|s| s.id == t.slot).map(|i| (i, t.key.clone(), t.heel, t.toe)))
+                .collect();
+            if !mine.is_empty() {
+                names.resize(k + 1, String::new());
+                names[k] = pd.name.clone();
+            }
+            for (i, key, heel, toe) in mine {
+                if k == 0 {
+                    expr.push((i, key, heel, toe));
+                } else {
+                    others.push((k, i, key, heel, toe));
+                }
+            }
+        }
+        let p = BoardPreset { slots: r.slots.clone(), expr, macros: vec![], pedals: others, pedal_names: names };
         let n = preset::save_board(&self.home, name, &p)?;
         self.message = Some(format!("Saved board preset “{n}”"));
         self.changed();
@@ -565,15 +578,36 @@ impl Studio {
         }
         self.retain_targets(|t| t.room != room);
         self.s.switches.retain(|t| t.room != room);
-        for (i, k, heel, toe) in p.expr {
-            if let (Some(s), Some(pd)) = (slots.get(i), self.s.pedals.first_mut()) {
-                pd.targets.push(ExprTarget { room, slot: s.id, key: k, heel, toe });
+        let all = p.expr.into_iter().map(|(i, k, h, t)| (0, i, k, h, t)).chain(p.pedals);
+        let mut added = vec![];
+        for (pedal, i, key, heel, toe) in all {
+            let Some(s) = slots.get(i) else { continue };
+            if pedal >= board::PEDALS {
+                continue;
             }
+            // a pedal the studio doesn't have yet: add it (its CC is learnt here)
+            while self.s.pedals.len() <= pedal {
+                let n = self.s.pedals.len();
+                let mut np = new_pedal(n);
+                if let Some(name) = p.pedal_names.get(n).filter(|x| !x.is_empty()) {
+                    np.name = name.clone();
+                }
+                added.push(np.name.clone());
+                self.s.pedals.push(np);
+            }
+            self.s.pedals[pedal].targets.push(ExprTarget { room, slot: s.id, key, heel, toe });
+        }
+        if !added.is_empty() {
+            self.send_pedals();
         }
         let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
         r.slots = slots;
         self.resend_room(room);
-        self.message = Some(format!("Loaded “{name}”"));
+        self.message = Some(if added.is_empty() {
+            format!("Loaded “{name}”")
+        } else {
+            format!("Loaded “{name}”. It uses {}: learn its CC in the dock", added.join(" and "))
+        });
         self.changed();
         Ok(())
     }
@@ -1063,5 +1097,58 @@ impl Studio {
     pub fn live_json(&self) -> Value {
         let loops: BTreeMap<String, Value> = self.loops.iter().map(|(id, l)| (id.to_string(), l.json())).collect();
         json!({"live": self.live, "loops": loops})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn studio(home: &std::path::Path) -> Studio {
+        let (_engine, remote) = board::Engine::new(48000.0, 256);
+        Studio::new(48000.0, 256, home.to_path_buf(), remote, false)
+    }
+
+    #[test]
+    fn board_presets_keep_every_expression_pedal() {
+        let home = std::env::temp_dir().join(format!("studio-presets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mut st = studio(&home);
+        let guitar = st.s.rooms[0].id;
+        let bass = st.s.rooms[1].id;
+        let slot = |st: &Studio, room: u32, kind: &str| st.s.rooms.iter().find(|r| r.id == room).unwrap().slots.iter().find(|s| s.kind == kind).unwrap().id;
+        let chorus = slot(&st, guitar, "mod:chorus");
+        let delay = slot(&st, guitar, "rack83");
+        st.action(&json!({"type": "pedal_add"})).unwrap();
+        st.action(&json!({"type": "pedal_rename", "pedal": 1, "name": "Delay feet"})).unwrap();
+        st.action(&json!({"type": "expr_assign", "pedal": 0, "room": guitar, "id": chorus, "key": "rate", "heel": 0.2, "toe": 0.9})).unwrap();
+        st.action(&json!({"type": "expr_assign", "pedal": 1, "room": guitar, "id": delay, "key": "mix", "heel": 0.0, "toe": 0.6})).unwrap();
+        st.save_board(guitar, "Two pedals").unwrap();
+
+        // into another room of the same studio: both pedals get their knobs
+        st.load_board(bass, "Two pedals").unwrap();
+        let on = |st: &Studio, k: usize, room: u32| st.s.pedals[k].targets.iter().filter(|t| t.room == room).map(|t| (t.key.clone(), t.heel, t.toe)).collect::<Vec<_>>();
+        assert_eq!(on(&st, 0, bass), vec![("rate".to_string(), 0.2, 0.9)]);
+        assert_eq!(on(&st, 1, bass), vec![("mix".to_string(), 0.0, 0.6)]);
+        // the guitar room keeps its own
+        assert_eq!(on(&st, 1, guitar).len(), 1);
+
+        // into a studio with only one pedal: the second is added, with its name
+        let home2 = home.join("other");
+        let mut st2 = studio(&home2);
+        std::fs::create_dir_all(home2.join("presets/boards")).unwrap();
+        for e in std::fs::read_dir(home.join("presets/boards")).unwrap().flatten() {
+            std::fs::copy(e.path(), home2.join("presets/boards").join(e.file_name())).unwrap();
+        }
+        assert_eq!(st2.s.pedals.len(), 1);
+        let g2 = st2.s.rooms[0].id;
+        st2.load_board(g2, "Two pedals").unwrap();
+        assert_eq!(st2.s.pedals.len(), 2);
+        assert_eq!(st2.s.pedals[1].name, "Delay feet");
+        assert_eq!(st2.s.pedals[1].cc, None, "its CC is learnt in this studio");
+        assert_eq!(on(&st2, 1, g2), vec![("mix".to_string(), 0.0, 0.6)]);
+        assert!(st2.message.as_deref().unwrap_or("").contains("Delay feet"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
