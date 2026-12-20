@@ -29,9 +29,13 @@ jobs:
           test -f "/usr/lib/clap/Ouroboros Vocal Booth.clap"
           test -x /usr/bin/ouroboros-vocal-booth
           test -f /usr/share/applications/ouroboros-studio.desktop
+          # the suite package only pulls in the other apps (from Copr), so check what it asks for
+          rpm -qp --requires rb/RPMS/noarch/ouroboros-suite-*.rpm | grep -q "^ouroboros-studio = "
+          rpm -qp --recommends rb/RPMS/noarch/ouroboros-suite-*.rpm | grep -q "^ouroboros-synth"
       - uses: actions/upload-artifact@v4
         with:
           name: ouroboros-studio-rpm
           path: |
             out/*.src.rpm
             rb/RPMS/x86_64/*.rpm
+            rb/RPMS/noarch/*.rpm

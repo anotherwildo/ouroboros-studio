@@ -2,7 +2,7 @@
 # Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
 # (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
-%global fallback_version 0.2.0
+%global fallback_version 0.3.1
 %global debug_package %{nil}
 
 Name:           ouroboros-studio
@@ -46,6 +46,27 @@ The same board is also packaged as Ouroboros Pedalboard, a standalone app and
 a CLAP and VST3 plugin that share presets with the studio. Ouroboros Vocal
 Booth, a vocal chain in a room (strip, de-esser, pitch correction, compressor,
 doubler and an acoustic space), is here too, as an app and a plugin.
+
+%package -n ouroboros-suite
+Summary:        The whole Ouroboros suite: looper, studio, pedalboard, vocal booth, drums, synth and MIDI tools
+BuildArch:      noarch
+Requires:       ouroboros-studio = %{version}-%{release}
+Requires:       ouroboros
+# The rest are installed with the suite too (dnf installs recommended
+# packages by default); each can still be removed on its own.
+Recommends:     ouroboros-synth
+Recommends:     beatpad
+Recommends:     beatpad-plugin
+Recommends:     midi-bridge
+Recommends:     tae-control
+Recommends:     tae-control-plugin
+Recommends:     akai-configurator
+
+%description -n ouroboros-suite
+Installs every member of the Ouroboros suite in one go: the Ouroboros looper,
+Ouroboros Studio with the Pedalboard and Vocal Booth apps and plugins, the
+Ouroboros Synth, BeatPad and its plugin, MIDI Bridge, TAE Control and its
+plugin, and the controller configurator. Each app keeps updating on its own.
 
 %prep
 %autosetup -n %{name}-%{version}
@@ -94,7 +115,13 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %{_datadir}/icons/hicolor/scalable/apps/ouroboros-pedalboard.svg
 %{_datadir}/icons/hicolor/scalable/apps/ouroboros-vocal-booth.svg
 
+%files -n ouroboros-suite
+%license LICENSE
+
 %changelog
+* Sun Dec 20 2026 anotherwildo - 0.3.1-1
+- New ouroboros-suite package: installs every Ouroboros app and plugin at once
+
 * Sat Dec 19 2026 anotherwildo - 0.3.0-1
 - Ouroboros Vocal Booth: a vocal chain in a room, as an app and CLAP/VST3 plugin
 - Loop tracks in every room, saved as you go
