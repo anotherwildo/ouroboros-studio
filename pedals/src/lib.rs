@@ -8,6 +8,7 @@ pub use ouroboros_engine::platform;
 
 pub mod amp;
 pub mod board;
+pub mod booth;
 pub mod builtin;
 pub mod cab;
 pub mod catalog;
