@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "ouroboros-pedalboard"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "ouroboros-pedals"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hound",
  "livi",
@@ -2363,7 +2363,7 @@ dependencies = [
 
 [[package]]
 name = "ouroboros-studio"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "cpal",
@@ -2379,6 +2379,16 @@ dependencies = [
  "serde_json",
  "tae-core",
  "tokio",
+]
+
+[[package]]
+name = "ouroboros-vocal-booth"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "nih_plug_egui",
+ "ouroboros-pedals",
+ "parking_lot 0.12.5",
 ]
 
 [[package]]

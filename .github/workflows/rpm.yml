@@ -26,6 +26,8 @@ jobs:
           rpm -qi ouroboros-studio
           ouroboros-studio render 2>&1 | grep -q "render BOARD"
           test -f "/usr/lib/clap/Ouroboros Pedalboard.clap"
+          test -f "/usr/lib/clap/Ouroboros Vocal Booth.clap"
+          test -x /usr/bin/ouroboros-vocal-booth
           test -f /usr/share/applications/ouroboros-studio.desktop
       - uses: actions/upload-artifact@v4
         with:

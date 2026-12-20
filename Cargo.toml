@@ -1,12 +1,12 @@
 [package]
 name = "ouroboros-studio"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Ouroboros Studio: a looper-first studio engine with per-room pedalboards, controlled from a browser"
 
 [workspace]
-members = ["pedals", "plugin", "xtask"]
+members = ["pedals", "plugin", "vocalbooth", "xtask"]
 default-members = [".", "pedals"]
 resolver = "2"
 

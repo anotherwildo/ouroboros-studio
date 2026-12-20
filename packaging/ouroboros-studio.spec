@@ -8,7 +8,7 @@
 Name:           ouroboros-studio
 Version:        %{?pkg_version}%{!?pkg_version:%{fallback_version}}
 Release:        1%{?dist}
-Summary:        Looper studio with instrument rooms and a virtual pedalboard
+Summary:        Looper studio with instrument rooms, a virtual pedalboard and a vocal booth
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/anotherwildo/ouroboros-studio
@@ -43,14 +43,16 @@ inserts. Pedals can be reordered and saved as presets, and knobs can follow an
 expression pedal.
 
 The same board is also packaged as Ouroboros Pedalboard, a standalone app and
-a CLAP and VST3 plugin that share presets with the studio.
+a CLAP and VST3 plugin that share presets with the studio. Ouroboros Vocal
+Booth, a vocal chain in a room (strip, de-esser, pitch correction, compressor,
+doubler and an acoustic space), is here too, as an app and a plugin.
 
 %prep
 %autosetup -n %{name}-%{version}
 
 %build
 export CARGO_HOME=$PWD/.cargo-home
-cargo build --release --locked -p ouroboros-studio -p ouroboros-pedalboard
+cargo build --release --locked -p ouroboros-studio -p ouroboros-pedalboard -p ouroboros-vocal-booth
 
 %install
 install -Dpm 0755 target/release/ouroboros-studio %{buildroot}%{_bindir}/ouroboros-studio
@@ -59,30 +61,46 @@ install -Dpm 0755 target/release/libouroboros_pedalboard.so "%{buildroot}%{_pref
 mkdir -p "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3/Contents/x86_64-linux"
 ln -s "../../../../clap/Ouroboros Pedalboard.clap" \
     "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3/Contents/x86_64-linux/Ouroboros Pedalboard.so"
-for app in ouroboros-studio ouroboros-pedalboard; do
+install -Dpm 0755 target/release/ouroboros_vocal_booth %{buildroot}%{_bindir}/ouroboros-vocal-booth
+install -Dpm 0755 target/release/libouroboros_vocal_booth.so "%{buildroot}%{_prefix}/lib/clap/Ouroboros Vocal Booth.clap"
+mkdir -p "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Vocal Booth.vst3/Contents/x86_64-linux"
+ln -s "../../../../clap/Ouroboros Vocal Booth.clap" \
+    "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Vocal Booth.vst3/Contents/x86_64-linux/Ouroboros Vocal Booth.so"
+for app in ouroboros-studio ouroboros-pedalboard ouroboros-vocal-booth; do
     install -Dpm 0644 data/$app.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/$app.svg
     desktop-file-install --dir=%{buildroot}%{_datadir}/applications data/$app.desktop
 done
 
 %check
 export CARGO_HOME=$PWD/.cargo-home
-cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ouroboros-pedalboard
+cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ouroboros-pedalboard -p ouroboros-vocal-booth
 
 %files
 %license LICENSE
 %doc README.md
 %{_bindir}/ouroboros-studio
 %{_bindir}/ouroboros-pedalboard
+%{_bindir}/ouroboros-vocal-booth
 %dir %{_prefix}/lib/clap
 "%{_prefix}/lib/clap/Ouroboros Pedalboard.clap"
+"%{_prefix}/lib/clap/Ouroboros Vocal Booth.clap"
 %dir %{_prefix}/lib/vst3
 "%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3"
+"%{_prefix}/lib/vst3/Ouroboros Vocal Booth.vst3"
 %{_datadir}/applications/ouroboros-studio.desktop
 %{_datadir}/applications/ouroboros-pedalboard.desktop
+%{_datadir}/applications/ouroboros-vocal-booth.desktop
 %{_datadir}/icons/hicolor/scalable/apps/ouroboros-studio.svg
 %{_datadir}/icons/hicolor/scalable/apps/ouroboros-pedalboard.svg
+%{_datadir}/icons/hicolor/scalable/apps/ouroboros-vocal-booth.svg
 
 %changelog
+* Sat Dec 19 2026 anotherwildo - 0.3.0-1
+- Ouroboros Vocal Booth: a vocal chain in a room, as an app and CLAP/VST3 plugin
+- Loop tracks in every room, saved as you go
+- An acoustic space for every room; vocal pedals; Room and Room IR pedals
+- MIDI clock out and follow, footswitch tap tempo, up to four expression pedals
+
 * Sat Dec 19 2026 anotherwildo - 0.2.0-1
 - Ouroboros Pedalboard: the board as a standalone app and CLAP/VST3 plugin
 - Runs on macOS (CoreAudio and CoreMIDI)
