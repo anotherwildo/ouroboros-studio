@@ -57,7 +57,6 @@ cargo build --release --locked -p ouroboros-studio -p ouroboros-pedalboard -p ou
 %install
 install -Dpm 0755 target/release/ouroboros-studio %{buildroot}%{_bindir}/ouroboros-studio
 install -Dpm 0755 target/release/ouroboros_pedalboard %{buildroot}%{_bindir}/ouroboros-pedalboard
-%{_bindir}/ouroboros-vocal-booth
 install -Dpm 0755 target/release/libouroboros_pedalboard.so "%{buildroot}%{_prefix}/lib/clap/Ouroboros Pedalboard.clap"
 mkdir -p "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3/Contents/x86_64-linux"
 ln -s "../../../../clap/Ouroboros Pedalboard.clap" \
@@ -81,6 +80,7 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %doc README.md
 %{_bindir}/ouroboros-studio
 %{_bindir}/ouroboros-pedalboard
+%{_bindir}/ouroboros-vocal-booth
 %dir %{_prefix}/lib/clap
 "%{_prefix}/lib/clap/Ouroboros Pedalboard.clap"
 "%{_prefix}/lib/clap/Ouroboros Vocal Booth.clap"
