@@ -152,6 +152,15 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
   .targets .small{display:none}
   .target{grid-template-columns:1fr 70px 70px 24px}
 }
+/* Tutor panel */
+.tutor{position:fixed;top:56px;right:12px;bottom:12px;width:min(440px,calc(100vw - 24px));z-index:50;display:flex;flex-direction:column;gap:8px;
+  background:#16181d;border:1px solid #2c303a;border-radius:12px;padding:12px;box-shadow:0 10px 40px #0009}
+.tutor[hidden]{display:none}
+.tutor .log{flex:1;overflow:auto;display:flex;flex-direction:column;gap:10px;line-height:1.5}
+.tutor .me{color:var(--accent);font-weight:600}
+.tutor .ans p{margin:0 0 .5em}.tutor .ans ol,.tutor .ans ul{margin:0 0 .5em;padding-left:1.3em}
+.tutor .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tutor input{flex:1;min-width:0}
 </style>
 </head>
 <body>
@@ -159,6 +168,7 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
   <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 12l-3-3m3 3l3-3" transform="translate(-3 0)"/></svg>Ouroboros Studio</div>
   <div class="tabs" id="tabs"></div>
   <div class="spacer"></div>
+  <button id="tutorBtn" title="Learn the studio with a local AI tutor (Ollama)" hidden>Tutor</button>
   <button id="midiBtn" title="MIDI routes">MIDI</button>
   <span class="small">Tempo</span><input type="number" id="tempo" min="20" max="300" style="width:70px"><button id="tap">Tap</button>
   <span class="small">Out</span><span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
@@ -857,6 +867,70 @@ window.addEventListener("resize", () => S && showExpr((L.pedals && L.pedals[curP
 
 fetch("/api/state").then(r => r.json()).then(s => { S = s; room = S.rooms[0] && S.rooms[0].id; render(); }).catch(() => {});
 connect();
+</script>
+<aside class="tutor" id="tutor" hidden aria-label="Tutor">
+  <div class="row"><b style="flex:1">Studio Tutor</b><select id="tutorModel" title="Model"></select><button id="tutorNew">New</button><button id="tutorClose" aria-label="Close">✕</button></div>
+  <div class="log" id="tutorLog"></div>
+  <div class="row" id="tutorQuick"></div>
+  <form class="row" id="tutorForm"><input id="tutorQ" placeholder="Ask how to do something in the studio…" autocomplete="off"><button class="primary" id="tutorAsk">Ask</button></form>
+  <div class="small">Answers come from your local model and the studio's manual; they can be wrong.</div>
+</aside>
+<script>
+// The Tutor panel: shown only while Ollama answers (see src/tutor.rs).
+(() => {
+  const q = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const md = t => esc(t).split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map(p => {
+    const lines = p.split("\n"), inl = x => x.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+    if (lines.every(l => /^\s*\d+[.)]\s/.test(l))) return "<ol>" + lines.map(l => "<li>" + inl(l.replace(/^\s*\d+[.)]\s/, "")) + "</li>").join("") + "</ol>";
+    if (lines.every(l => /^\s*[-*]\s/.test(l))) return "<ul>" + lines.map(l => "<li>" + inl(l.replace(/^\s*[-*]\s/, "")) + "</li>").join("") + "</ul>";
+    return "<p>" + inl(p).replace(/\n/g, "<br>") + "</p>"; }).join("");
+  const QUICK = [["Give me a tour", "Give me a quick tour of the studio: what each main part is for."],
+                 ["How do I start?", "I'm new. What should I do first, step by step?"],
+                 ["Rooms and pedalboards", "How do rooms and pedalboards work?"]];
+  let history = [], busy = null, answer = "", error = "";
+  const paint = () => {
+    const log = q("#tutorLog");
+    log.innerHTML = (history.length || busy ? "" : "<i>Hi! I can show you around Ouroboros Studio. Ask how to do something, or pick a button below.</i>")
+      + history.map(m => m.role === "user" ? `<div class="me">You: ${esc(m.content)}</div>` : `<div class="ans">${md(m.content)}</div>`).join("")
+      + (busy ? `<div class="ans">${answer ? md(answer) : "<i>Thinking…</i>"}</div>` : "")
+      + (error ? `<div style="color:var(--bad)">Couldn't get an answer: ${esc(error)}</div>` : "");
+    log.scrollTop = log.scrollHeight;
+    q("#tutorAsk").textContent = busy ? "Stop" : "Ask";
+  };
+  async function ask(text){
+    text = text.trim(); if (!text || busy) return;
+    q("#tutorQ").value = ""; answer = ""; error = "";
+    const past = history.slice(-12); history.push({role: "user", content: text});
+    busy = new AbortController(); paint();
+    try {
+      const r = await fetch("/api/tutor/chat", {method: "POST", headers: {"Content-Type": "application/json"}, signal: busy.signal,
+        body: JSON.stringify({question: text, history: past, model: q("#tutorModel").value})});
+      if (!r.ok) throw new Error(await r.text() || r.statusText);
+      const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";
+      for (;;){ const {value, done} = await rd.read(); if (done) break; buf += dec.decode(value, {stream: true});
+        let i; while ((i = buf.indexOf("\n")) >= 0){ const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line.trim()) continue;
+          const m = JSON.parse(line); if (m.t) answer += m.t; if (m.error) error = m.error; }
+        paint(); }
+    } catch (e) { if (e.name !== "AbortError") error = e.message; }
+    if (answer.trim()) history.push({role: "assistant", content: answer}); else history.pop();
+    busy = null; answer = ""; paint();
+  }
+  async function check(){
+    try { const st = await (await fetch("/api/tutor/status")).json();
+      q("#tutorBtn").hidden = !st.available;
+      const sel = q("#tutorModel"), keep = localStorage.getItem("tutorModel") || st.model;
+      sel.innerHTML = st.models.map(m => `<option ${m === keep ? "selected" : ""}>${esc(m)}</option>`).join("");
+    } catch (e) { q("#tutorBtn").hidden = true; }
+  }
+  q("#tutorModel").onchange = e => localStorage.setItem("tutorModel", e.target.value);
+  q("#tutorBtn").onclick = () => { q("#tutor").hidden = !q("#tutor").hidden; if (!q("#tutor").hidden) { paint(); q("#tutorQ").focus(); } };
+  q("#tutorClose").onclick = () => { q("#tutor").hidden = true; };
+  q("#tutorNew").onclick = () => { if (!busy) { history = []; error = ""; paint(); } };
+  q("#tutorForm").onsubmit = e => { e.preventDefault(); busy ? busy.abort() : ask(q("#tutorQ").value); };
+  QUICK.forEach(([label, text]) => { const b = document.createElement("button"); b.textContent = label; b.type = "button"; b.onclick = () => ask(text); q("#tutorQuick").append(b); });
+  check(); setInterval(check, 30000);
+})();
 </script>
 </body>
 </html>

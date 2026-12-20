@@ -14,6 +14,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,6 +38,8 @@ pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()>
         .route("/api/action", post(action))
         .route("/api/upload", post(upload))
         .route("/ws", get(ws))
+        .route("/api/tutor/status", get(tutor_status))
+        .route("/api/tutor/chat", post(tutor_chat))
         .with_state(studio);
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     eprintln!("Ouroboros Studio is at http://{}:{port}", if bind == "0.0.0.0" { "localhost" } else { bind });
@@ -136,4 +139,77 @@ async fn client(sock: WebSocket, s: Shared) {
     reader.abort();
     let _: HashMap<(), ()> = HashMap::new();
     let _ = header::CONTENT_TYPE;
+}
+
+// ------------------------------------------------------------------ tutor
+// The page's Tutor panel: a local AI (Ollama) that teaches how to use the
+// studio from the README and this map of the page. Optional; see tutor.rs.
+
+const TUTOR_MAP: &str = "- Header: Ouroboros Studio, the room tabs (one room per instrument, + adds a room), the MIDI button (MIDI routes), Tempo with Tap, the Out meters and the connection status\n- Each room: its pedalboard (reorderable chain of pedals, amps/cabs and plugins), the acoustic space, and its loops\n- Bottom dock: the expression pedal, the pedal tabs (one per expression pedal, + adds one) and their targets\n- Uploads: captures (NAM) and IRs can be uploaded from the page";
+
+#[derive(Deserialize)]
+struct TutorTurn {
+    role: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct TutorAsk {
+    question: String,
+    #[serde(default)]
+    history: Vec<TutorTurn>,
+    #[serde(default)]
+    model: String,
+}
+
+async fn tutor_status() -> impl IntoResponse {
+    let st = tokio::task::spawn_blocking(crate::tutor::status).await.unwrap_or_default();
+    Json(json!({"available": st.available, "models": st.models, "model": st.model}))
+}
+
+async fn tutor_chat(Json(a): Json<TutorAsk>) -> axum::response::Response {
+    let question = a.question.trim().to_string();
+    if question.is_empty() {
+        return (StatusCode::BAD_REQUEST, "Ask a question").into_response();
+    }
+    let history: Vec<(bool, String)> = a
+        .history
+        .into_iter()
+        .filter(|t| t.role == "user" || t.role == "assistant")
+        .map(|t| (t.role == "user", t.content))
+        .collect();
+    let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
+    tokio::task::spawn_blocking(move || {
+        use crate::tutor::{self, Event};
+        let st = tutor::status();
+        let model = tutor::pick(&st.models, &a.model);
+        if model.is_empty() {
+            let _ = tx.blocking_send(json!({"error": "Ollama isn't running, or has no models"}).to_string() + "\n");
+            return;
+        }
+        let _ = tx.blocking_send(json!({"model": model}).to_string() + "\n");
+        let sections = tutor::split_sections(tutor::MANUAL);
+        let msgs = tutor::build_messages("Ouroboros Studio", TUTOR_MAP, &sections, &history, &question);
+        let stop = Arc::new(AtomicBool::new(false));
+        let gone = stop.clone();
+        tutor::chat(msgs, model, stop, |e| {
+            let line = match e {
+                Event::Piece(t) => json!({"t": t}),
+                Event::Error(e) => json!({"error": e}),
+                Event::Done => json!({"done": true}),
+            };
+            // the page closed or pressed Stop: stop asking Ollama
+            if tx.blocking_send(line.to_string() + "\n").is_err() {
+                gone.store(true, Ordering::Relaxed);
+            }
+        });
+    });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|l| (Ok::<_, std::convert::Infallible>(Bytes::from(l)), rx))
+    });
+    (
+        [(header::CONTENT_TYPE, "application/x-ndjson"), (header::CACHE_CONTROL, "no-store")],
+        axum::body::Body::from_stream(stream),
+    )
+        .into_response()
 }
