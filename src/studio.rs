@@ -37,9 +37,27 @@ pub struct ExprTarget {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExprState {
+    #[serde(default)]
+    pub name: String,
     pub cc: Option<u8>,
     pub value: f32,
     pub targets: Vec<ExprTarget>,
+}
+
+/// MIDI clock and tap tempo.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClockCfg {
+    /// Which MIDI outputs get the studio's clock.
+    pub outs: [bool; crate::midi::OUTS],
+    /// Take the tempo from incoming MIDI clock.
+    pub follow: bool,
+    /// A footswitch CC that taps the tempo.
+    pub tap_cc: Option<u8>,
+}
+
+fn new_pedal(n: usize) -> ExprState {
+    ExprState { name: format!("Pedal {}", n + 1), cc: if n == 0 { Some(11) } else { None }, value: 0.0, targets: vec![] }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -59,7 +77,14 @@ pub struct Session {
     /// Native backend: the device for each MIDI output.
     #[serde(default)]
     pub midi_outs: Vec<String>,
-    pub expr: ExprState,
+    /// Sessions from before there were several pedals had just this one.
+    #[serde(default, skip_serializing)]
+    pub expr: Option<ExprState>,
+    /// The expression pedals (up to four), each with its own CC and knobs.
+    #[serde(default)]
+    pub pedals: Vec<ExprState>,
+    #[serde(default)]
+    pub clock: ClockCfg,
     pub switches: Vec<SwitchState>,
     pub tempo: f64,
     pub master: f32,
@@ -70,7 +95,9 @@ pub struct Session {
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
 pub enum Learn {
-    Expression,
+    Expression { pedal: usize },
+    /// A footswitch for tap tempo.
+    Tap,
     Switch { room: u32, slot: u32 },
     /// A footswitch for a loop action in a room.
     Loop { room: u32, action: crate::loops::LoopAction },
@@ -82,7 +109,7 @@ pub struct Live {
     pub master: (f32, f32),
     pub readings: BTreeMap<String, Reading>,
     pub tuners: BTreeMap<String, TunerReading>,
-    pub expr: f32,
+    pub pedals: [f32; board::PEDALS],
     pub last_cc: Option<(u8, u8, u8)>,
 }
 
@@ -125,7 +152,9 @@ impl Studio {
                 rooms: vec![],
                 midi_routes: crate::midi::default_routes(),
                 midi_outs: vec![],
-                expr: ExprState { cc: Some(11), value: 0.0, targets: vec![] },
+                expr: None,
+                pedals: vec![new_pedal(0)],
+                clock: ClockCfg::default(),
                 switches: vec![],
                 tempo: 120.0,
                 master: 1.0,
@@ -148,7 +177,18 @@ impl Studio {
             autosave,
         };
         let saved = st.home.join("session.json");
-        let session = std::fs::read_to_string(&saved).ok().and_then(|t| serde_json::from_str::<Session>(&t).ok());
+        let text = std::fs::read_to_string(&saved).ok();
+        let session = text.as_deref().and_then(|t| match serde_json::from_str::<Session>(t) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                // keep what couldn't be read rather than saving over it
+                let keep = st.home.join(format!("session.unreadable-{}.json", std::process::id()));
+                let _ = std::fs::copy(&saved, &keep);
+                eprintln!("Couldn't read {} ({e}); kept a copy as {}", saved.display(), keep.display());
+                st.message = Some(format!("Your last session couldn't be read, so the studio started fresh. A copy is in {}", keep.display()));
+                None
+            }
+        });
         match session {
             Some(s) if autosave => st.restore(s),
             _ => st.default_rooms(),
@@ -257,8 +297,18 @@ impl Studio {
         self.router.lock().set_routes(&self.s.midi_routes);
         self.remote.send(Cmd::Tempo(self.s.tempo));
         self.remote.send(Cmd::Master(self.s.master));
-        self.remote.send(Cmd::ExprCc(self.s.expr.cc));
-        self.remote.send(Cmd::ExprValue(self.s.expr.value));
+        // an older session: its one pedal becomes the first
+        if let Some(e) = self.s.expr.take() {
+            if self.s.pedals.is_empty() {
+                self.s.pedals.push(ExprState { name: "Pedal 1".into(), ..e });
+            }
+        }
+        if self.s.pedals.is_empty() {
+            self.s.pedals.push(new_pedal(0));
+        }
+        self.s.pedals.truncate(board::PEDALS);
+        self.send_pedals();
+        self.send_clock();
     }
 
     fn send_room_cfg(&mut self, room: u32) {
@@ -270,14 +320,71 @@ impl Studio {
 
     fn send_expr(&mut self) {
         let mut v = Vec::new();
-        for t in &self.s.expr.targets {
-            let Some(r) = self.s.rooms.iter().find(|r| r.id == t.room) else { continue };
-            let Some(sl) = r.slots.iter().find(|s| s.id == t.slot) else { continue };
-            let Some(i) = sl.specs.iter().position(|p| p.key == t.key) else { continue };
-            v.push(ExprAssign::new(t.room, t.slot, i, t.heel, t.toe, sl.specs[i].clone()));
+        for (k, p) in self.s.pedals.iter().enumerate() {
+            for t in &p.targets {
+                let Some(r) = self.s.rooms.iter().find(|r| r.id == t.room) else { continue };
+                let Some(sl) = r.slots.iter().find(|s| s.id == t.slot) else { continue };
+                let Some(i) = sl.specs.iter().position(|p| p.key == t.key) else { continue };
+                v.push(ExprAssign::new(t.room, t.slot, i, t.heel, t.toe, sl.specs[i].clone()).from_source(board::pedal_source(k)));
+            }
         }
         self.remote.send(Cmd::Expr(Box::new(v)));
-        self.remote.send(Cmd::ExprValue(self.s.expr.value));
+        for (k, p) in self.s.pedals.iter().enumerate() {
+            self.remote.send(Cmd::Source(board::pedal_source(k), p.value));
+        }
+    }
+
+    /// Every pedal's CC (pedals that were removed stop listening).
+    fn send_pedals(&mut self) {
+        for k in 0..board::PEDALS {
+            let cc = self.s.pedals.get(k).and_then(|p| p.cc);
+            self.remote.send(Cmd::PedalCc(k, cc));
+        }
+        self.send_expr();
+    }
+
+    fn send_clock(&mut self) {
+        let c = self.s.clock.clone();
+        self.router.lock().clock_outs = c.outs;
+        self.remote.send(Cmd::Follow(c.follow));
+        self.remote.send(Cmd::TapCc(c.tap_cc));
+        // clock runs while any output gets it (Start lands on the next bar)
+        self.remote.send(Cmd::ClockRun(c.outs.iter().any(|x| *x)));
+    }
+
+    /// After a CC changed jobs: tell the audio thread about every control.
+    fn resend_controls(&mut self) {
+        self.send_pedals();
+        self.send_switches();
+        self.send_clock();
+        for id in self.s.rooms.iter().map(|r| r.id).collect::<Vec<_>>() {
+            self.loop_cfg_changed(id);
+        }
+    }
+
+    /// Take a footswitch CC away from whatever else had it. A switch can still
+    /// turn several pedals on and off together (`keep_switches`).
+    fn free_cc(&mut self, cc: u8, keep_switches: bool) {
+        if self.s.clock.tap_cc == Some(cc) {
+            self.s.clock.tap_cc = None;
+        }
+        if !keep_switches {
+            self.s.switches.retain(|t| t.cc != cc);
+        }
+        for r in self.s.rooms.iter_mut() {
+            r.loops.footswitches.retain(|(c, _)| *c != cc);
+        }
+        for p in self.s.pedals.iter_mut() {
+            if p.cc == Some(cc) {
+                p.cc = None;
+            }
+        }
+    }
+
+    fn retain_targets(&mut self, keep: impl Fn(&ExprTarget) -> bool) {
+        for p in self.s.pedals.iter_mut() {
+            p.targets.retain(|t| keep(t));
+        }
     }
 
     fn send_switches(&mut self) {
@@ -345,7 +452,9 @@ impl Studio {
         r.slots.insert(at, st);
         self.remote.send(Cmd::Insert { room, at, slot });
         if auto_expr {
-            self.s.expr.targets.push(ExprTarget { room, slot: id, key: "position".into(), heel: 0.0, toe: 1.0 });
+            if let Some(p) = self.s.pedals.first_mut() {
+                p.targets.push(ExprTarget { room, slot: id, key: "position".into(), heel: 0.0, toe: 1.0 });
+            }
             self.send_expr();
         }
         self.changed();
@@ -429,10 +538,13 @@ impl Studio {
 
     pub fn save_board(&mut self, room: u32, name: &str) -> Result<(), String> {
         let r = self.s.rooms.iter().find(|r| r.id == room).ok_or("No such room")?;
+        // board presets keep the first pedal's knobs
         let expr = self
             .s
-            .expr
-            .targets
+            .pedals
+            .first()
+            .map(|p| p.targets.as_slice())
+            .unwrap_or(&[])
             .iter()
             .filter(|t| t.room == room)
             .filter_map(|t| r.slots.iter().position(|s| s.id == t.slot).map(|i| (i, t.key.clone(), t.heel, t.toe)))
@@ -451,11 +563,11 @@ impl Studio {
         for s in slots.iter_mut() {
             s.id = self.id();
         }
-        self.s.expr.targets.retain(|t| t.room != room);
+        self.retain_targets(|t| t.room != room);
         self.s.switches.retain(|t| t.room != room);
         for (i, k, heel, toe) in p.expr {
-            if let Some(s) = slots.get(i) {
-                self.s.expr.targets.push(ExprTarget { room, slot: s.id, key: k, heel, toe });
+            if let (Some(s), Some(pd)) = (slots.get(i), self.s.pedals.first_mut()) {
+                pd.targets.push(ExprTarget { room, slot: s.id, key: k, heel, toe });
             }
         }
         let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
@@ -514,7 +626,7 @@ impl Studio {
                 let r = self.s.rooms.iter_mut().find(|r| r.id == room).ok_or("No such room")?;
                 r.slots.retain(|x| x.id != id);
                 self.tuners.remove(&(room, id));
-                self.s.expr.targets.retain(|t| !(t.room == room && t.slot == id));
+                self.retain_targets(|t| !(t.room == room && t.slot == id));
                 self.s.switches.retain(|t| !(t.room == room && t.slot == id));
                 self.remote.send(Cmd::Remove { room, id });
                 self.send_expr();
@@ -568,7 +680,7 @@ impl Studio {
                 self.s.rooms.retain(|r| r.id != room);
                 self.loops.remove(&room);
                 let _ = std::fs::remove_dir_all(self.home.join("loops").join(room.to_string()));
-                self.s.expr.targets.retain(|t| t.room != room);
+                self.retain_targets(|t| t.room != room);
                 self.s.switches.retain(|t| t.room != room);
                 self.remote.send(Cmd::RemoveRoom(room));
                 self.changed();
@@ -596,17 +708,77 @@ impl Studio {
                 self.changed();
             }
             "expr_value" => {
-                self.s.expr.value = f("value").unwrap_or(0.0).clamp(0.0, 1.0);
-                self.remote.send(Cmd::ExprValue(self.s.expr.value));
+                let k = u("pedal").unwrap_or(0) as usize;
+                let p = self.s.pedals.get_mut(k).ok_or("No such pedal")?;
+                p.value = f("value").unwrap_or(0.0).clamp(0.0, 1.0);
+                self.remote.send(Cmd::Source(board::pedal_source(k), p.value));
             }
-            "expr_learn" => self.learn = Some(Learn::Expression),
+            "expr_learn" => self.learn = Some(Learn::Expression { pedal: u("pedal").unwrap_or(0) as usize }),
             "expr_assign" => {
+                let k = u("pedal").unwrap_or(0) as usize;
                 let key = s("key").ok_or("Which control?")?;
-                self.s.expr.targets.retain(|t| !(t.room == room && t.slot == id && t.key == key));
+                // a knob follows one pedal at a time
+                self.retain_targets(|t| !(t.room == room && t.slot == id && t.key == key));
                 if !a.get("remove").and_then(|v| v.as_bool()).unwrap_or(false) {
-                    self.s.expr.targets.push(ExprTarget { room, slot: id, key, heel: f("heel").unwrap_or(0.0), toe: f("toe").unwrap_or(1.0) });
+                    let p = self.s.pedals.get_mut(k).ok_or("No such pedal")?;
+                    p.targets.push(ExprTarget { room, slot: id, key, heel: f("heel").unwrap_or(0.0), toe: f("toe").unwrap_or(1.0) });
                 }
                 self.send_expr();
+                self.changed();
+            }
+            "pedal_add" => {
+                if self.s.pedals.len() >= board::PEDALS {
+                    return Err(format!("The studio has room for {} expression pedals", board::PEDALS));
+                }
+                let n = self.s.pedals.len();
+                self.s.pedals.push(new_pedal(n));
+                self.send_pedals();
+                self.changed();
+            }
+            "pedal_remove" => {
+                let k = u("pedal").unwrap_or(0) as usize;
+                if self.s.pedals.len() <= 1 || k >= self.s.pedals.len() {
+                    return Err("The first pedal stays".into());
+                }
+                self.s.pedals.remove(k);
+                self.send_pedals();
+                self.changed();
+            }
+            "pedal_rename" => {
+                let k = u("pedal").unwrap_or(0) as usize;
+                if let Some(p) = self.s.pedals.get_mut(k) {
+                    p.name = s("name").unwrap_or_default();
+                    self.changed();
+                }
+            }
+            "clock" => {
+                let before = self.s.clock.outs;
+                if let Some(o) = a.get("outs").and_then(|v| v.as_array()) {
+                    for (n, x) in o.iter().enumerate().take(crate::midi::OUTS) {
+                        self.s.clock.outs[n] = x.as_bool().unwrap_or(false);
+                    }
+                }
+                if let Some(v) = a.get("follow").and_then(|v| v.as_bool()) {
+                    self.s.clock.follow = v;
+                }
+                // an output newly getting clock while it runs: restart on the next bar so it gets a Start
+                if before.iter().any(|x| *x) && (0..crate::midi::OUTS).any(|n| self.s.clock.outs[n] && !before[n]) {
+                    self.remote.send(Cmd::ClockRun(false));
+                }
+                self.send_clock();
+                self.changed();
+            }
+            "clock_restart" => {
+                // Stop now, Start again on the next bar (gear that drifted lines up again)
+                self.remote.send(Cmd::ClockRun(false));
+                if self.s.clock.outs.iter().any(|x| *x) {
+                    self.remote.send(Cmd::ClockRun(true));
+                }
+            }
+            "tap_learn" => self.learn = Some(Learn::Tap),
+            "tap_forget" => {
+                self.s.clock.tap_cc = None;
+                self.send_clock();
                 self.changed();
             }
             "switch_learn" => self.learn = Some(Learn::Switch { room, slot: id }),
@@ -751,40 +923,55 @@ impl Studio {
                 Msg::Cc { channel, cc, value } => {
                     self.live.last_cc = Some((channel, cc, value));
                     match self.learn.take() {
-                        Some(Learn::Expression) => {
-                            self.s.expr.cc = Some(cc);
-                            self.remote.send(Cmd::ExprCc(Some(cc)));
-                            self.message = Some(format!("Expression pedal is now CC {cc}"));
+                        Some(Learn::Expression { pedal }) => {
+                            if pedal < self.s.pedals.len() {
+                                self.free_cc(cc, false);
+                                self.s.pedals[pedal].cc = Some(cc);
+                                self.message = Some(format!("{} is now CC {cc}", self.s.pedals[pedal].name));
+                                self.resend_controls();
+                                changed = true;
+                            }
+                        }
+                        Some(Learn::Tap) => {
+                            self.free_cc(cc, false);
+                            self.s.clock.tap_cc = Some(cc);
+                            self.message = Some(format!("Footswitch CC {cc} now taps the tempo"));
+                            self.resend_controls();
                             changed = true;
                         }
                         Some(Learn::Switch { room, slot }) => {
+                            self.free_cc(cc, true);
                             self.s.switches.retain(|t| !(t.room == room && t.slot == slot));
                             self.s.switches.push(SwitchState { cc, room, slot });
-                            self.send_switches();
+                            self.resend_controls();
                             self.message = Some(format!("Footswitch CC {cc} now turns that pedal on and off"));
                             changed = true;
                         }
                         Some(Learn::Loop { room, action }) => {
                             // one job per CC across the studio
-                            for r in self.s.rooms.iter_mut() {
-                                r.loops.footswitches.retain(|(c, _)| *c != cc);
-                            }
+                            self.free_cc(cc, false);
                             if let Some(r) = self.s.rooms.iter_mut().find(|r| r.id == room) {
                                 r.loops.footswitches.push((cc, action));
                                 self.message = Some(format!("Footswitch CC {cc}: {} in {}", action.label(), r.name));
                             }
-                            let ids: Vec<u32> = self.s.rooms.iter().map(|r| r.id).collect();
-                            for id in ids {
-                                self.loop_cfg_changed(id);
-                            }
+                            self.resend_controls();
                             changed = true;
                         }
                         None => {}
                     }
                 }
-                Msg::Expr(v) => {
-                    self.live.expr = v;
-                    self.s.expr.value = v;
+                Msg::Expr(k, v) => {
+                    if let Some(x) = self.live.pedals.get_mut(k) {
+                        *x = v;
+                    }
+                    if let Some(p) = self.s.pedals.get_mut(k) {
+                        p.value = v;
+                    }
+                }
+                Msg::Tempo(t) => {
+                    // a tapped footswitch, or following MIDI clock
+                    self.s.tempo = (t * 10.0).round() / 10.0;
+                    changed = true;
                 }
             }
         }
@@ -845,7 +1032,9 @@ impl Studio {
             "version": self.version,
             "sr": self.sr,
             "rooms": rooms,
-            "expr": self.s.expr,
+            "pedals": self.s.pedals,
+            "max_pedals": board::PEDALS,
+            "clock": self.s.clock,
             "switches": self.s.switches,
             "tempo": self.s.tempo,
             "master": self.s.master,

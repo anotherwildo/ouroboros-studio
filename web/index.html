@@ -100,6 +100,10 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 .lmeter i{display:block;height:100%;width:0;background:var(--ok)}
 .fsrow{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
 /* expression dock */
+.ptabs{display:flex;gap:4px;flex-wrap:wrap}
+.ptab{padding:4px 8px;font-size:12px;border-radius:999px}
+.ptab.sel{background:var(--ink);color:#111;border-color:var(--ink)}
+.ptab.sel .small{color:#333}
 .dock{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:16px;align-items:stretch;z-index:20}
 .exp-pedal{width:92px;display:flex;flex-direction:column;align-items:center;gap:4px}
 .exp-pedal .track{position:relative;width:54px;height:110px;border-radius:10px;background:linear-gradient(#2a2f37,#111);border:1px solid var(--line);touch-action:none;cursor:ns-resize}
@@ -165,10 +169,11 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
     <div class="small" id="expVal">0%</div>
   </div>
   <div class="dockctl">
-    <b>Expression pedal</b>
+    <div class="ptabs" id="pedalTabs"></div>
     <span class="small" id="expCc"></span>
     <button id="expLearn">Learn CC</button>
     <button id="expAssign">Assign knobs</button>
+    <button id="expRemove" class="mini" title="Remove this pedal">Remove pedal</button>
   </div>
   <div class="targets" id="targets"></div>
 </div>
@@ -250,7 +255,9 @@ function fromUnit(spec, u) {
   if (spec.type === "choice") return Math.round(u * (spec.options.length - 1));
   return u >= .5 ? 1 : 0;
 }
-const exprOn = (r, id, key) => S.expr.targets.some(t => t.room === r && t.slot === id && t.key === key);
+let curPedal = 0;        // the expression pedal shown in the dock
+const pedalOf = (r, id, key) => S.pedals.findIndex(p => p.targets.some(t => t.room === r && t.slot === id && t.key === key));
+const exprOn = (r, id, key) => pedalOf(r, id, key) === curPedal;
 const entry = kind => S.catalog.find(e => e.id === kind) || {color: "#444", name: kind};
 function isLight(hex) { const c = parseInt(hex.slice(1), 16); const r = c >> 16, g = (c >> 8) & 255, b = c & 255; return (r * 299 + g * 587 + b * 114) / 1000 > 150; }
 
@@ -261,7 +268,9 @@ function render() {
   const tabs = $("#tabs"); tabs.innerHTML = "";
   for (const r of S.rooms) tabs.append(el("button", {class: "tab" + (r.id === room ? " sel" : ""), onclick: () => { room = r.id; render(); }}, r.name));
   tabs.append(el("button", {class: "tab", title: "Add a room", onclick: () => { const n = prompt("Room name", "New room"); if (n) send({type: "add_room", name: n}); }}, "+"));
-  if (document.activeElement !== $("#tempo")) $("#tempo").value = Math.round(S.tempo);
+  if (document.activeElement !== $("#tempo")) $("#tempo").value = Math.round(S.tempo * 10) / 10;
+  $("#tempo").disabled = $("#tap").disabled = !!(S.clock && S.clock.follow);
+  $("#tempo").title = S.clock && S.clock.follow ? "Following incoming MIDI clock" : "";
 
   const R = S.rooms.find(r => r.id === room);
   const main = $("#main"); main.innerHTML = "";
@@ -376,7 +385,7 @@ function knob(R, s, sp, i) {
   wrap.innerHTML = svg;
   const vEl = el("span", {class: "val", id: `v-${s.id}-${i}`}, fmt(sp, v));
   wrap.append(el("span", {class: "lab"}, sp.label.split(": ").pop()), vEl);
-  if (exprOn(R.id, s.id, sp.key)) wrap.append(el("span", {class: "exp"}, "EXP"));
+  { const k = pedalOf(R.id, s.id, sp.key); if (k >= 0) wrap.append(el("span", {class: "exp", title: S.pedals[k].name}, S.pedals.length > 1 ? `EXP${k + 1}` : "EXP")); }
   const knobSvg = wrap.querySelector("svg");
   knobSvg.addEventListener("dblclick", () => send({type: "set", room: R.id, id: s.id, index: i, value: sp.default}));
   knobSvg.addEventListener("pointerdown", ev => {
@@ -494,8 +503,10 @@ function live() {
       }
     }
   }
-  if (typeof L.expr === "number" && !expDragging) showExpr(L.expr);
-  if (L.last_cc) $("#expCc").textContent = `CC ${S.expr.cc ?? "–"} · last in: ch ${L.last_cc[0] + 1} CC ${L.last_cc[1]} = ${L.last_cc[2]}`;
+  if (L.pedals && !expDragging) showExpr(L.pedals[curPedal] ?? 0);
+  if (L.pedals) S.pedals.forEach((p, k) => { const e = document.getElementById(`pv-${k}`); if (e) e.textContent = Math.round((L.pedals[k] ?? 0) * 100) + "%"; });
+  const P = S.pedals[curPedal];
+  if (L.last_cc && P) $("#expCc").textContent = `CC ${P.cc ?? "–"} · last in: ch ${L.last_cc[0] + 1} CC ${L.last_cc[1]} = ${L.last_cc[2]}`;
 }
 
 
@@ -581,33 +592,46 @@ function showExpr(v) {
   const at = e => { const r = t.getBoundingClientRect(); return window.innerWidth <= 640 ? (e.clientX - r.left) / r.width : 1 - (e.clientY - r.top) / r.height; };
   t.addEventListener("pointerdown", e => {
     t.setPointerCapture(e.pointerId); expDragging = true;
-    const go = ev => { const v = Math.min(1, Math.max(0, at(ev))); showExpr(v); send({type: "expr_value", value: v}); };
+    const go = ev => { const v = Math.min(1, Math.max(0, at(ev))); showExpr(v); send({type: "expr_value", pedal: curPedal, value: v}); };
     go(e);
     const up = () => { expDragging = false; t.removeEventListener("pointermove", go); t.removeEventListener("pointerup", up); };
     t.addEventListener("pointermove", go); t.addEventListener("pointerup", up);
   });
 })();
-$("#expLearn").onclick = () => { send({type: "expr_learn"}); toast("Move your expression pedal now…"); };
-$("#expAssign").onclick = () => { assigning = !assigning; $("#expAssign").classList.toggle("on", assigning); $("#expAssign").textContent = assigning ? "Done assigning" : "Assign knobs"; if (assigning) toast("Tap any knob to put it on the expression pedal (tap again to remove)"); render(); };
+$("#expLearn").onclick = () => { send({type: "expr_learn", pedal: curPedal}); toast(`Move ${S.pedals[curPedal].name} now…`); };
+$("#expRemove").onclick = () => { const p = S.pedals[curPedal]; if (p && confirm(`Remove ${p.name}? Its knobs go back to where they are.`)) { send({type: "pedal_remove", pedal: curPedal}); curPedal = 0; } };
+$("#expAssign").onclick = () => { assigning = !assigning; $("#expAssign").classList.toggle("on", assigning); $("#expAssign").textContent = assigning ? "Done assigning" : "Assign knobs"; if (assigning) toast(`Tap any knob to put it on ${S.pedals[curPedal].name} (tap again to remove)`); render(); };
 function toggleExpr(r, id, key) {
   const on = exprOn(r, id, key);
-  send({type: "expr_assign", room: r, id, key, remove: on, heel: 0, toe: 1});
+  send({type: "expr_assign", pedal: curPedal, room: r, id, key, remove: on, heel: 0, toe: 1});
 }
 function dockRender() {
-  $("#expCc").textContent = `MIDI CC ${S.expr.cc ?? "–"}`;
+  if (curPedal >= S.pedals.length) curPedal = 0;
+  const P = S.pedals[curPedal];
+  // a tab for each pedal, with its position
+  const tabs = $("#pedalTabs"); tabs.innerHTML = "";
+  S.pedals.forEach((p, k) => tabs.append(el("button", {class: "ptab" + (k === curPedal ? " sel" : ""), title: p.cc !== null && p.cc !== undefined ? `CC ${p.cc}` : "No CC yet",
+    onclick: () => { curPedal = k; render(); }, ondblclick: () => { const n = prompt("Name this pedal", p.name); if (n !== null) send({type: "pedal_rename", pedal: k, name: n}); }},
+    p.name, " ", el("span", {class: "small", id: `pv-${k}`}, ""))));
+  if (S.pedals.length < S.max_pedals) tabs.append(el("button", {class: "ptab", title: "Add an expression pedal", onclick: () => { curPedal = S.pedals.length; send({type: "pedal_add"}); }}, "+"));
+  $("#expCc").textContent = `MIDI CC ${P.cc ?? "–"}`;
+  $("#expRemove").style.display = curPedal > 0 ? "" : "none";
   const box = $("#targets"); box.innerHTML = "";
-  if (!S.expr.targets.length) box.append(el("div", {class: "small"}, "Nothing on the expression pedal yet. Press “Assign knobs”, then tap the knobs it should move. Volume and wah pedals are assigned when you add them."));
-  for (const t of S.expr.targets) {
+  if (!P.targets.length) box.append(el("div", {class: "small"}, curPedal === 0
+    ? "Nothing on this pedal yet. Press “Assign knobs”, then tap the knobs it should move. Volume and wah pedals are assigned when you add them."
+    : `Nothing on ${P.name} yet. Press “Learn CC” and move the pedal, then “Assign knobs”. Double-click its tab to rename it.`));
+  for (const t of P.targets) {
     const r = S.rooms.find(x => x.id === t.room); const s = r && r.slots.find(x => x.id === t.slot);
     if (!s) continue;
     const sp = s.specs.find(x => x.key === t.key); if (!sp) continue;
-    const upd = (k, v) => send({type: "expr_assign", room: t.room, id: t.slot, key: t.key, heel: k === "heel" ? v : t.heel, toe: k === "toe" ? v : t.toe});
+    const upd = (k, v) => send({type: "expr_assign", pedal: curPedal, room: t.room, id: t.slot, key: t.key, heel: k === "heel" ? v : t.heel, toe: k === "toe" ? v : t.toe});
     box.append(el("div", {class: "target"},
       el("span", {}, el("b", {}, s.name), " · ", sp.label, el("span", {class: "small"}, ` (${r.name})`)),
       el("label", {class: "small"}, "Heel ", el("input", {type: "range", min: 0, max: 1, step: .01, value: t.heel, title: fmt(sp, fromUnit(sp, t.heel)), onchange: e => upd("heel", +e.target.value)})),
       el("label", {class: "small"}, "Toe ", el("input", {type: "range", min: 0, max: 1, step: .01, value: t.toe, title: fmt(sp, fromUnit(sp, t.toe)), onchange: e => upd("toe", +e.target.value)})),
-      el("button", {class: "mini", title: "Remove", onclick: () => send({type: "expr_assign", room: t.room, id: t.slot, key: t.key, remove: true})}, "✕")));
+      el("button", {class: "mini", title: "Remove", onclick: () => send({type: "expr_assign", pedal: curPedal, room: t.room, id: t.slot, key: t.key, remove: true})}, "✕")));
   }
+  showExpr((L.pedals && L.pedals[curPedal]) ?? P.value ?? 0);
 }
 
 // --------------------------------------------------------------- sheets
@@ -747,12 +771,30 @@ function openMidi() {
     el("div", {style: {display: "flex", alignItems: "center", gap: "8px"}}, el("h3", {style: {margin: 0, flex: 1}}, "MIDI routes"), el("button", {onclick: closeSheet}, "Close")),
     el("p", {class: "small"}, "Everything that comes in on the studio's MIDI input goes through these routes, with MIDI Bridge's processing. The route to the studio feeds the expression pedal, footswitches and MIDI learn."),
     routes,
+    clockBox(),
     el("div", {style: {display: "flex", gap: "8px", margin: "10px 0"}},
       el("button", {onclick: () => send({type: "midi_route_add"})}, "+ Route to the studio"),
       el("button", {onclick: () => send({type: "midi_route_add", out: 0})}, "+ Route to MIDI out 1"),
       el("button", {onclick: () => send({type: "midi_route_add", out: 1})}, "+ Route to MIDI out 2")),
     outs);
   sheet(box);
+}
+function clockBox() {
+  const C = S.clock;
+  const row = {style: {display: "flex", justifyContent: "flex-start", alignItems: "center", gap: "6px", margin: 0}};
+  const outs = [0, 1].map(n => el("label", {class: "small", ...row}, el("input", {type: "checkbox", checked: C.outs[n],
+    onchange: e => { const o = C.outs.slice(); o[n] = e.target.checked; send({type: "clock", outs: o}); }}), ` Send clock on MIDI out ${n + 1}`));
+  return el("div", {class: "param", style: {margin: "12px 0", display: "flex", flexDirection: "column", gap: "8px"}},
+    el("b", {}, "MIDI clock & tap tempo"),
+    el("div", {style: {display: "flex", gap: "14px", flexWrap: "wrap", alignItems: "center"}}, outs,
+      el("button", {class: "mini", title: "Send Stop, then Start on the next bar", onclick: () => send({type: "clock_restart"})}, "Restart on the next bar")),
+    el("label", {class: "small", ...row}, el("input", {type: "checkbox", checked: C.follow, onchange: e => send({type: "clock", follow: e.target.checked})}),
+      " Follow incoming MIDI clock (the tempo comes from your drum machine or DAW; its Start lines up the bar)"),
+    el("div", {style: {display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap"}},
+      el("span", {class: "small"}, C.tap_cc !== null && C.tap_cc !== undefined ? `Tap tempo footswitch: CC ${C.tap_cc}` : "Tap tempo footswitch: none"),
+      el("button", {class: "mini", onclick: () => { send({type: "tap_learn"}); toast("Press the footswitch now"); }}, "Learn"),
+      C.tap_cc !== null && C.tap_cc !== undefined ? el("button", {class: "mini", onclick: () => send({type: "tap_forget"})}, "Remove") : null),
+    el("p", {class: "small", style: {margin: 0}}, "Clock goes out with Start on the next bar. To follow clock, let clock pass on the route to the studio (it does unless you untick it)."));
 }
 $("#midiBtn").onclick = () => { midiOpen = true; openMidi(); };
 let midiOpen = false;
@@ -765,7 +807,7 @@ $("#tap").onclick = () => {
   const now = performance.now(); taps = taps.filter(t => now - t < 2500); taps.push(now);
   if (taps.length >= 2) { const d = (taps[taps.length - 1] - taps[0]) / (taps.length - 1); const bpm = Math.round(60000 / d); $("#tempo").value = bpm; send({type: "tempo", bpm}); }
 };
-window.addEventListener("resize", () => S && showExpr(L.expr || 0));
+window.addEventListener("resize", () => S && showExpr((L.pedals && L.pedals[curPedal]) || 0));
 
 fetch("/api/state").then(r => r.json()).then(s => { S = s; room = S.rooms[0] && S.rooms[0].id; render(); }).catch(() => {});
 connect();

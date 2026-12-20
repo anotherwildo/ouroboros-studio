@@ -47,11 +47,13 @@ pub struct Router {
     routes: Vec<(MidiRoute, Processor)>,
     /// Native backend: the output devices, by number.
     pub outs: Vec<Option<(String, midir::MidiOutputConnection)>>,
+    /// Which outputs get the studio's MIDI clock.
+    pub clock_outs: [bool; OUTS],
 }
 
 impl Router {
     pub fn new(routes: &[MidiRoute]) -> Self {
-        let mut r = Self { routes: vec![], outs: (0..OUTS).map(|_| None).collect() };
+        let mut r = Self { routes: vec![], outs: (0..OUTS).map(|_| None).collect(), clock_outs: [false; OUTS] };
         r.set_routes(routes);
         r
     }

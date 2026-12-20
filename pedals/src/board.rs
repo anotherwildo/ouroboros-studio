@@ -4,14 +4,26 @@
 //! as `Trash` so it's freed off the audio thread. The same `Engine` runs inside
 //! the CLAP/VST3 plugin with one room.
 
+use crate::clock::Clock;
 use crate::dsp::Smooth;
 use crate::pedal::{Ctx, Inserts, ParamSpec, Pedal, Reading};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 pub const MAX_SLOTS: usize = 64;
-/// Control sources: 0 is the expression pedal, 1–8 are macros (the plugin's
-/// automatable knobs).
-pub const SOURCES: usize = 9;
+/// Expression pedals the studio can have.
+pub const PEDALS: usize = 4;
+/// Control sources: 0 is the first expression pedal, 1–8 are macros (the
+/// plugin's automatable knobs), and 9 on are the other expression pedals.
+pub const SOURCES: usize = 9 + PEDALS - 1;
+
+/// The control source of expression pedal `k` (0-based).
+pub fn pedal_source(k: usize) -> usize {
+    if k == 0 {
+        0
+    } else {
+        (8 + k).min(SOURCES - 1)
+    }
+}
 pub const MAX_ROOMS: usize = 16;
 
 pub struct Slot {
@@ -125,12 +137,22 @@ pub enum Cmd {
     Set { room: u32, id: u32, index: usize, value: f32 },
     ReplaceBoard { room: u32, slots: Box<Vec<Box<Slot>>> },
     Expr(Box<Vec<ExprAssign>>),
+    /// The first expression pedal's CC.
     ExprCc(Option<u8>),
+    /// The first expression pedal's position.
     ExprValue(f32),
+    /// Expression pedal k's CC.
+    PedalCc(usize, Option<u8>),
     /// A macro (1–8) or the expression pedal (0) moved.
     Source(usize, f32),
     Switches(Box<Vec<SwitchAssign>>),
     Tempo(f64),
+    /// MIDI clock out: Start on the next bar, or Stop.
+    ClockRun(bool),
+    /// Take the tempo from incoming MIDI clock.
+    Follow(bool),
+    /// A footswitch CC that taps the tempo.
+    TapCc(Option<u8>),
     Master(f32),
     /// What runs after a room's pedals (its loop tracks), or none.
     Stage { room: u32, stage: Option<Box<dyn RoomStage>> },
@@ -146,7 +168,10 @@ pub enum Msg {
     On { room: u32, id: u32, on: bool },
     /// Any CC that came in (for MIDI learn).
     Cc { channel: u8, cc: u8, value: u8 },
-    Expr(f32),
+    /// Expression pedal k moved.
+    Expr(usize, f32),
+    /// The tempo changed here (a tapped footswitch, or following MIDI clock).
+    Tempo(f64),
 }
 
 pub enum Trash {
@@ -186,12 +211,13 @@ pub struct Engine {
     tx: Producer<Msg>,
     trash: Producer<Trash>,
     expr: Box<Vec<ExprAssign>>,
-    expr_cc: Option<u8>,
+    pedal_ccs: [Option<u8>; PEDALS],
+    pedal_sent: [f32; PEDALS],
     sources: [f32; SOURCES],
     expr_dirty: bool,
     switches: Box<Vec<SwitchAssign>>,
-    tempo: f64,
-    beat: f64,
+    clock: Clock,
+    tempo_reported: f64,
     master: Smooth,
     since_report: usize,
     peak_master: [f32; 2],
@@ -210,12 +236,13 @@ impl Engine {
             tx: mtx,
             trash: ttx,
             expr: Box::new(Vec::new()),
-            expr_cc: Some(11),
+            pedal_ccs: [Some(11), None, None, None],
+            pedal_sent: [-1.0; PEDALS],
             sources: [0.0; SOURCES],
             expr_dirty: false,
             switches: Box::new(Vec::new()),
-            tempo: 120.0,
-            beat: 0.0,
+            clock: Clock::new(sr as f64),
+            tempo_reported: 120.0,
             master: Smooth::new(1.0, sr),
             since_report: 0,
             peak_master: [0.0; 2],
@@ -320,14 +347,31 @@ impl Engine {
                 self.expr_dirty = true;
                 let _ = self.trash.push(Trash::Expr(e));
             }
-            Cmd::ExprCc(cc) => self.expr_cc = cc,
+            Cmd::ExprCc(cc) => self.pedal_ccs[0] = cc,
+            Cmd::PedalCc(k, cc) => {
+                if let Some(x) = self.pedal_ccs.get_mut(k) {
+                    *x = cc;
+                }
+            }
             Cmd::ExprValue(v) => self.set_source(0, v),
             Cmd::Source(src, v) => self.set_source(src, v),
             Cmd::Switches(mut s) => {
                 std::mem::swap(&mut self.switches, &mut s);
                 let _ = self.trash.push(Trash::Switches(s));
             }
-            Cmd::Tempo(t) => self.tempo = t.clamp(20.0, 300.0),
+            Cmd::Tempo(t) => {
+                self.clock.set_tempo(t);
+                self.tempo_reported = self.clock.tempo;
+            }
+            Cmd::ClockRun(on) => {
+                if on {
+                    self.clock.start()
+                } else {
+                    self.clock.stop()
+                }
+            }
+            Cmd::Follow(on) => self.clock.follow = on,
+            Cmd::TapCc(cc) => self.clock.tap_cc = cc,
             Cmd::Master(v) => self.master.target = v,
             Cmd::Stage { room, mut stage } => {
                 if let Some(r) = self.room(room) {
@@ -341,6 +385,7 @@ impl Engine {
     }
 
     fn midi(&mut self, m: &[u8]) {
+        self.clock.midi(m);
         for r in self.rooms.iter_mut() {
             if let Some(st) = r.stage.as_mut() {
                 st.midi(m);
@@ -351,8 +396,10 @@ impl Engine {
         }
         let (ch, cc, val) = (m[0] & 0x0F, m[1], m[2]);
         let _ = self.tx.push(Msg::Cc { channel: ch, cc, value: val });
-        if Some(cc) == self.expr_cc {
-            self.set_source(0, val as f32 / 127.0);
+        for k in 0..PEDALS {
+            if Some(cc) == self.pedal_ccs[k] {
+                self.set_source(pedal_source(k), val as f32 / 127.0);
+            }
         }
         for i in 0..self.switches.len() {
             let sw = self.switches[i];
@@ -382,7 +429,16 @@ impl Engine {
 
     /// The tempo the delays and modulation sync to.
     pub fn set_tempo(&mut self, bpm: f64) {
-        self.tempo = bpm.clamp(20.0, 300.0);
+        self.clock.set_tempo(bpm);
+    }
+
+    pub fn tempo(&self) -> f64 {
+        self.clock.tempo
+    }
+
+    /// MIDI clock to send for the last `process` call: (sample offset, status byte).
+    pub fn clock_events(&self) -> &[(u32, u8)] {
+        &self.clock.events
     }
 
     fn run_expression(&mut self) {
@@ -390,7 +446,13 @@ impl Engine {
             return;
         }
         self.expr_dirty = false;
-        let _ = self.tx.push(Msg::Expr(self.sources[0]));
+        for k in 0..PEDALS {
+            let v = self.sources[pedal_source(k)];
+            if v != self.pedal_sent[k] {
+                self.pedal_sent[k] = v;
+                let _ = self.tx.push(Msg::Expr(k, v));
+            }
+        }
         for a in self.expr.iter_mut() {
             let e = self.sources[a.src];
             let v = a.spec.from_unit(a.heel + (a.toe - a.heel) * e);
@@ -411,8 +473,9 @@ impl Engine {
     /// raw bytes. A block longer than the engine's `max_block` is processed in pieces.
     pub fn process<'a>(&mut self, inputs: &[&[f32]], out_l: &mut [f32], out_r: &mut [f32], midi: impl Iterator<Item = &'a [u8]>, inserts: *mut Inserts) {
         let total = out_l.len().min(out_r.len());
+        self.clock.begin();
         if total <= self.max_block {
-            return self.process_block(inputs, out_l, out_r, midi, inserts);
+            return self.process_block(inputs, out_l, out_r, midi, inserts, 0);
         }
         let mut midi = Some(midi);
         let mut start = 0;
@@ -425,14 +488,14 @@ impl Engine {
             let ins = &parts[..inputs.len().min(8)];
             let (l, r) = (&mut out_l[start..start + n], &mut out_r[start..start + n]);
             match midi.take() {
-                Some(m) => self.process_block(ins, l, r, m, inserts),
-                None => self.process_block(ins, l, r, std::iter::empty(), inserts),
+                Some(m) => self.process_block(ins, l, r, m, inserts, start as u32),
+                None => self.process_block(ins, l, r, std::iter::empty(), inserts, start as u32),
             }
             start += n;
         }
     }
 
-    fn process_block<'a>(&mut self, inputs: &[&[f32]], out_l: &mut [f32], out_r: &mut [f32], midi: impl Iterator<Item = &'a [u8]>, inserts: *mut Inserts) {
+    fn process_block<'a>(&mut self, inputs: &[&[f32]], out_l: &mut [f32], out_r: &mut [f32], midi: impl Iterator<Item = &'a [u8]>, inserts: *mut Inserts, off: u32) {
         while let Ok(c) = self.rx.pop() {
             self.apply(c);
         }
@@ -452,7 +515,7 @@ impl Engine {
                 io.send[k][1][..n].fill(0.0);
             }
         }
-        let ctx = Ctx { sr: self.sr, tempo: self.tempo, beat: self.beat, inserts };
+        let ctx = Ctx { sr: self.sr, tempo: self.clock.tempo, beat: self.clock.beat, inserts };
         let fade_step = n as f32 / (0.006 * self.sr);
         for room in self.rooms.iter_mut() {
             if room.buf[0].len() < n || room.slots.iter().any(|s| s.dry[0].len() < n) {
@@ -539,7 +602,7 @@ impl Engine {
             self.peak_master[0] = self.peak_master[0].max(out_l[i].abs());
             self.peak_master[1] = self.peak_master[1].max(out_r[i].abs());
         }
-        self.beat += n as f64 * self.tempo / 60.0 / self.sr as f64;
+        self.clock.advance(n, off);
         self.since_report += n;
         if self.since_report as f32 > self.sr / 30.0 {
             self.since_report = 0;
@@ -552,6 +615,12 @@ impl Engine {
                 }
             }
             let _ = self.tx.push(Msg::Master { left: self.peak_master[0], right: self.peak_master[1] });
+            // a tapped or followed tempo: tell the control side (not every tiny change)
+            if self.clock.tempo_changed && (self.clock.tempo - self.tempo_reported).abs() >= 0.05 {
+                self.clock.tempo_changed = false;
+                self.tempo_reported = self.clock.tempo;
+                let _ = self.tx.push(Msg::Tempo(self.clock.tempo));
+            }
             self.peak_master = [0.0; 2];
         }
     }

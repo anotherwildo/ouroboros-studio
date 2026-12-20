@@ -11,6 +11,7 @@ pub mod board;
 pub mod builtin;
 pub mod cab;
 pub mod catalog;
+pub mod clock;
 pub mod delay;
 pub mod drives;
 pub mod drums;
