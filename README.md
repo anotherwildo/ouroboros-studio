@@ -19,10 +19,15 @@ song timeline come next (see the Ouroboros Studio plan).
   The ⋯ button opens every control, the pedal's presets and its footswitch.
 - **Presets**: save the whole board, or one pedal's settings. Board presets load
   into any room.
-- **Expression pedal**: put any number of controls from any room on it, each with
-  its own heel and toe positions. Learn its MIDI CC, or move the on-screen pedal.
-  Volume, wah and pitch-bend pedals go on it automatically.
+- **Expression pedals**: up to four, each with its own MIDI CC and its own
+  controls from any room, each control with its own heel and toe positions.
+  Pick a pedal's tab in the dock to learn its CC, assign knobs or move it on
+  screen (double-click a tab to rename it). Volume, wah and whammy pedals go on
+  the first pedal automatically.
 - **Footswitches**: any pedal can be learnt to a MIDI CC from any controller (64–127 on, 0–63 off).
+  One switch can turn several pedals on and off together; otherwise each CC
+  does one job across the studio (a pedal switch, a loop job, tap tempo or an
+  expression pedal).
 - **Rooms**: Guitar, Bass, Keys, Vocals and Drums to start, each with its own
   input (In 1–4 or a stereo pair), level, mute and board. Add more with +.
 - **Drums room**: BeatPad's drum machine (`beatpad-core`, through Ouroboros's
@@ -98,6 +103,20 @@ MIDI out 1 and 2 (synths and hardware), each with MIDI Bridge's processing:
 channel filter and remap, transpose, velocity scale or fixed velocity, and which
 kinds of message pass. On JACK the outputs are the ports `midi_out_1` and
 `midi_out_2`; on the native backend (macOS) you pick the device for each.
+
+### MIDI clock and tap tempo
+
+Also on the MIDI page:
+
+- **Send clock** on MIDI out 1 and/or 2: 24 ticks a beat at the studio's tempo.
+  Start goes out on the next bar, so drum machines and sequencers begin in time;
+  turning it off sends Stop. On JACK each tick lands on its exact sample.
+  **Restart on the next bar** lines drifted gear up again.
+- **Follow incoming MIDI clock**: the studio takes its tempo from a drum machine
+  or DAW, and the sender's Start lines up the bar. Delays, modulation and loop
+  tracks all follow.
+- **Tap tempo footswitch**: learn a footswitch to tap the tempo. It's timed on
+  the audio thread. The **Tap** button in the header does the same on screen.
 
 ### Outboard inserts
 

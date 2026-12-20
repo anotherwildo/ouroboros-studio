@@ -8,6 +8,7 @@
 
 use crate::board::Engine;
 use crate::pedal::{Inserts, INSERTS};
+use ouroboros_pedals::clock as board_clock;
 
 pub const INPUTS: usize = 4;
 /// The largest block the engine accepts (JACK's period can change while running).
@@ -33,6 +34,12 @@ pub mod jack_io {
         router: Arc<Mutex<Router>>,
         /// Messages routed to the studio this block (no allocation in the callback).
         routed: Vec<([u8; 3], u8)>,
+        /// Short messages routed to the outputs this block: (time, output, bytes, length).
+        routed_out: Vec<(u32, usize, [u8; 3], u8)>,
+        /// Which outputs get clock (copied from the router while it's locked).
+        clock_outs: [bool; OUTS],
+        /// …and which did last block (an output turned off gets a Stop).
+        clock_was: [bool; OUTS],
         inserts: Box<Inserts>,
     }
 
@@ -50,12 +57,15 @@ pub mod jack_io {
             let ins: [&[f32]; INPUTS] = [self.inputs[0].as_slice(ps), self.inputs[1].as_slice(ps), self.inputs[2].as_slice(ps), self.inputs[3].as_slice(ps)];
             // MIDI through the MIDI page's routes: to the studio, or out to synths
             self.routed.clear();
+            self.routed_out.clear();
             {
+                let routed = &mut self.routed;
+                let routed_out = &mut self.routed_out;
                 let (a, b) = self.midi_outs.split_at_mut(1);
                 let mut writers = [a[0].writer(ps), b[0].writer(ps)];
-                let routed = &mut self.routed;
                 match self.router.try_lock() {
                     Some(mut r) => {
+                        self.clock_outs = r.clock_outs;
                         for ev in self.midi.iter(ps) {
                             let t = ev.time;
                             r.route(
@@ -68,7 +78,14 @@ pub mod jack_io {
                                     }
                                 },
                                 &mut |n, m| {
-                                    if let Some(w) = writers.get_mut(n) {
+                                    if m.len() <= 3 {
+                                        if routed_out.len() < routed_out.capacity() {
+                                            let mut x = [0u8; 3];
+                                            x[..m.len()].copy_from_slice(m);
+                                            routed_out.push((t, n, x, m.len() as u8));
+                                        }
+                                    } else if let Some(w) = writers.get_mut(n) {
+                                        // SysEx goes straight out
                                         let _ = w.write(&RawMidi { time: t, bytes: m });
                                     }
                                 },
@@ -91,6 +108,36 @@ pub mod jack_io {
             let ip: *mut Inserts = &mut *self.inserts;
             let (ol, or) = (self.out_l.as_mut_slice(ps), self.out_r.as_mut_slice(ps));
             self.engine.process(&ins, ol, or, midi, ip);
+            // what goes out of each MIDI output, in time order: routed messages and the clock
+            let last_frame = n.saturating_sub(1) as u32;
+            {
+                let clock = self.engine.clock_events();
+                let (a, b) = self.midi_outs.split_at_mut(1);
+                let mut writers = [a[0].writer(ps), b[0].writer(ps)];
+                for (n, w) in writers.iter_mut().enumerate() {
+                    let mut ri = self.routed_out.iter().filter(|e| e.1 == n).peekable();
+                    if self.clock_was[n] && !self.clock_outs[n] {
+                        let _ = w.write(&RawMidi { time: 0, bytes: &[board_clock::STOP] });
+                    }
+                    let mut ci = clock.iter().filter(|_| self.clock_outs[n]).peekable();
+                    loop {
+                        let take_routed = match (ri.peek(), ci.peek()) {
+                            (Some(r), Some(c)) => r.0 <= c.0,
+                            (Some(_), None) => true,
+                            (None, Some(_)) => false,
+                            (None, None) => break,
+                        };
+                        if take_routed {
+                            let (t, _, m, len) = ri.next().unwrap();
+                            let _ = w.write(&RawMidi { time: *t, bytes: &m[..*len as usize] });
+                        } else {
+                            let (t, st) = ci.next().unwrap();
+                            let _ = w.write(&RawMidi { time: (*t).min(last_frame), bytes: std::slice::from_ref(st) });
+                        }
+                    }
+                }
+            }
+            self.clock_was = self.clock_outs;
             for k in 0..INSERTS {
                 for c in 0..2 {
                     self.sends[k][c].as_mut_slice(ps).copy_from_slice(&self.inserts.send[k][c][..n]);
@@ -133,7 +180,7 @@ pub mod jack_io {
             midi_outs.push(client.register_port(&format!("midi_out_{n}"), MidiOut::default()).map_err(|e| e.to_string())?);
         }
         let me = client.name().to_string();
-        let io = Io { engine, inputs, out_l, out_r, sends, rets, midi, midi_outs, router, routed: Vec::with_capacity(512), inserts: Box::new(Inserts::new(MAX_BLOCK)) };
+        let io = Io { engine, inputs, out_l, out_r, sends, rets, midi, midi_outs, router, routed: Vec::with_capacity(512), routed_out: Vec::with_capacity(512), clock_outs: [false; OUTS], clock_was: [false; OUTS], inserts: Box::new(Inserts::new(MAX_BLOCK)) };
         let active = client.activate_async((), io).map_err(|e| e.to_string())?;
         if autoconnect {
             let c = active.as_client();
@@ -324,7 +371,8 @@ pub mod native {
         if let Ok(m) = midir::MidiInput::new("Ouroboros Studio") {
             for port in m.ports() {
                 let Ok(mut mi) = midir::MidiInput::new("Ouroboros Studio") else { continue };
-                mi.ignore(midir::Ignore::All);
+                // keep MIDI clock (to follow it); SysEx and active sensing aren't needed
+                mi.ignore(midir::Ignore::SysexAndActiveSense);
                 let name = mi.port_name(&port).unwrap_or_default();
                 if name.contains("Ouroboros Studio") {
                     continue;
@@ -355,6 +403,55 @@ pub mod native {
             }
         }
 
+        // MIDI clock out: the audio callback hands each tick over with the time it's
+        // due, and this thread sends it then, so ticks don't bunch up per buffer
+        let (mut clock_tx, mut clock_rx) = rtrb::RingBuffer::<(std::time::Instant, u8)>::new(4096);
+        {
+            let router = router.clone();
+            std::thread::Builder::new()
+                .name("midi-clock".into())
+                .spawn(move || {
+                    let mut was = [false; crate::midi::OUTS];
+                    loop {
+                    // an output whose clock was turned off gets a Stop
+                    {
+                        let mut r = router.lock();
+                        let now = r.clock_outs;
+                        for n in 0..now.len() {
+                            if was[n] && !now[n] {
+                                r.send_out(n, &[board_clock::STOP]);
+                            }
+                        }
+                        was = now;
+                    }
+                    match clock_rx.pop() {
+                        Ok((due, st)) => {
+                            let now = std::time::Instant::now();
+                            if due > now {
+                                let wait = due - now;
+                                if wait > std::time::Duration::from_micros(800) {
+                                    std::thread::sleep(wait - std::time::Duration::from_micros(500));
+                                }
+                                while std::time::Instant::now() < due {
+                                    std::hint::spin_loop();
+                                }
+                            }
+                            let mut r = router.lock();
+                            let outs = r.clock_outs;
+                            for (n, on) in outs.iter().enumerate() {
+                                if *on {
+                                    r.send_out(n, &[st]);
+                                }
+                            }
+                        }
+                        Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    }
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        let fsr = sr.0 as f64;
+
         let fmt = out_cfg.sample_format();
         let config: cpal::StreamConfig = out_cfg.into();
         let mut ins = [vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK]];
@@ -366,6 +463,7 @@ pub mod native {
             while let Ok(m) = midi_rx.pop() {
                 msgs.push(m);
             }
+            let now = std::time::Instant::now();
             let mut done = 0;
             while done < frames {
                 let n = (frames - done).min(MAX_BLOCK);
@@ -377,6 +475,10 @@ pub mod native {
                 let refs: [&[f32]; INPUTS] = [&ins[0][..n], &ins[1][..n], &ins[2][..n], &ins[3][..n]];
                 let m: &[[u8; 3]] = if done == 0 { &msgs } else { &[] };
                 engine.process(&refs, &mut l[..n], &mut r[..n], m.iter().map(|x| &x[..]), std::ptr::null_mut());
+                for (off, st) in engine.clock_events() {
+                    let due = now + std::time::Duration::from_secs_f64((done as f64 + *off as f64) / fsr);
+                    let _ = clock_tx.push((due, *st));
+                }
                 for i in 0..n {
                     write(done + i, l[i], r[i]);
                 }
