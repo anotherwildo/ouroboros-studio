@@ -36,6 +36,23 @@ song timeline come next (see the Ouroboros Studio plan).
   patterns, BeatPad's kits (and kits you saved in BeatPad), level, and the room's
   pedals after it. The **Drums** pedal works in any room and in the plugin too.
 
+## Acoustic space
+
+Every room has an acoustic space after its pedals and before its loop tracks:
+where the instrument sounds like it's played. **Vocal booth**, **Studio**,
+**Live room**, **Hall**, **Church** and **Plate** are modelled (early
+reflections from the room's walls, then a tail whose length and darkness fit
+the room), with mix, size, decay, tone, width and pre-delay. **Your IR** loads a
+room IR you recorded or downloaded (upload a WAV right on the card); long IRs
+are convolved in two stages, so even a few seconds of hall stays light on the
+CPU with no added latency beyond 64 samples.
+
+The space is switched on and off with its footswitch like a pedal, its knobs
+can go on an expression pedal, and it's saved in board presets.
+
+The **Vocals** room starts as a vocal booth: vocal strip, de-esser, Tune (off),
+an opto rack compressor and the doubler (off), in the Vocal booth space.
+
 ## Loop tracks
 
 Every room has six loop tracks after its pedalboard: Ouroboros's looper, with
@@ -93,6 +110,7 @@ workflow builds the macOS version and attaches it to each `v*` release.
 | Real gear | The Tube Amp Expander (TAE Control's controls, via `tae-core`), and **outboard inserts** through your interface |
 | Plugins | Any LV2 effect installed on Chunk (Guitarix, Dragonfly, x42, Calf …) |
 | Ouroboros FX | The looper's 18 effects |
+| Vocals | Vocal strip (low cut, mud, presence, air), de-esser, Tune (pitch correction to a key and scale, retune speed from natural to robotic), doubler |
 
 Names are original; the circuit each one follows is in its description.
 

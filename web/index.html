@@ -44,6 +44,9 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 .pedal.dragging{opacity:.35}
 .pedal.ghost{position:fixed;pointer-events:none;z-index:50;transform:rotate(2deg) scale(1.03);opacity:.95}
 .pedal.light{color:#16181b}
+.pedal.space{width:236px;background:linear-gradient(160deg,#2c4a52,#16262b);border:1px solid #3d6570}
+
+.pedal.space .chooser{width:100%;margin-bottom:6px}
 .pedal .top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
 .pedal .grip{cursor:grab;opacity:.7;font-size:16px;line-height:1;padding:2px 4px;touch-action:none}
 .pedal .name{font-weight:700;font-size:13px;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -280,6 +283,7 @@ function render() {
   board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), inputName(R.input)));
   R.slots.forEach((s, i) => board.append(pedal(R, s, i)));
   board.append(el("button", {class: "add", onclick: () => openCatalog(R.id)}, "+ Add pedal"));
+  if (R.space) board.append(spaceCard(R));
   board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), "Out"));
   main.append(board);
   main.append(loopsPanel(R));
@@ -354,6 +358,47 @@ function pedal(R, s, index) {
   p.append(el("div", {class: "foot"},
     el("button", {class: "stomp", title: s.on ? "On (tap to bypass)" : "Bypassed (tap to turn on)", onclick: () => send({type: "toggle", room: R.id, id: s.id, on: !s.on})}),
     el("span", {class: "small", style: {color: "inherit", opacity: .7}}, sw ? `CC ${sw.cc}` : "")));
+  return p;
+}
+
+// the room's acoustic space: always last, after the pedals
+function spaceCard(R) {
+  const s = R.space;
+  const kind = Math.round(s.values[0]);
+  const names = s.specs[0].options;
+  const yourIr = names[kind] === "Your IR";
+  const p = el("div", {class: "pedal space", "data-id": s.id});
+  p.append(el("div", {class: "top"},
+    el("span", {class: "led" + (s.on ? " lit" : ""), id: `led-${s.id}`}),
+    el("span", {class: "name"}, "Acoustic space"),
+    el("button", {class: "menu", title: "More", onclick: () => openPedal(R, s)}, "⋯")));
+  p.append(el("select", {class: "chooser", title: "Where it sounds like it's played", onchange: e => send({type: "set", room: R.id, id: s.id, index: 0, value: +e.target.value})},
+    names.map((n, k) => el("option", {value: k, selected: k === kind}, n))));
+  if (yourIr) {
+    p.append(el("select", {class: "chooser", title: "A room IR from your library (irs/)", onchange: e => send({type: "set_file", room: R.id, id: s.id, file: e.target.value || null})},
+      el("option", {value: ""}, S.library.irs.length ? "Pick a room IR…" : "No IRs in your library yet"),
+      S.library.irs.map(f => el("option", {value: f, selected: f === s.file}, f.replace(/^irs\//, "")))));
+  }
+  const knobs = el("div", {class: "knobs"});
+  for (let i = 1; i < s.specs.length; i++) {
+    if (yourIr && i > 1) break; // an IR has its own size and decay: just the mix
+    knobs.append(knob(R, s, s.specs[i], i));
+  }
+  p.append(knobs);
+  if (yourIr) {
+    const up = el("input", {type: "file", accept: ".wav", style: {display: "none"}, onchange: async ev => {
+      const f = ev.target.files[0]; if (!f) return;
+      const r = await fetch(`/api/upload?kind=ir&name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+      const path = await r.text();
+      if (r.ok) send({type: "set_file", room: R.id, id: s.id, file: path}); else toast(path);
+    }});
+    p.append(up, el("button", {class: "mini", style: {marginBottom: "6px"}, onclick: () => up.click()}, "Upload a room IR (WAV)…"));
+    if (!s.file) p.append(el("div", {class: "note"}, "Pick or upload a room IR, or choose one of the spaces."));
+  }
+  if (s.note) p.append(el("div", {class: "note"}, s.note));
+  p.append(el("div", {class: "foot"},
+    el("button", {class: "stomp", title: s.on ? "On (tap to bypass)" : "Off (tap to turn on)", onclick: () => send({type: "toggle", room: R.id, id: s.id, on: !s.on})}),
+    el("span", {class: "small", style: {color: "inherit", opacity: .7}}, s.on ? "" : "Off")));
   return p;
 }
 
@@ -726,7 +771,8 @@ function openPedal(R, s) {
       el("button", {onclick: () => { send({type: "switch_learn", room: R.id, id: s.id}); toast("Press the footswitch now…"); closeSheet(); }}, "Learn footswitch"),
       sw ? el("button", {onclick: () => send({type: "switch_clear", room: R.id, id: s.id})}, "Clear") : null),
     el("h4", {}, ""),
-    el("button", {style: {color: "var(--bad)"}, onclick: () => { send({type: "remove", room: R.id, id: s.id}); closeSheet(); }}, "Remove from board"));
+    s.kind === "space" ? el("p", {class: "small"}, "Every room has an acoustic space after its pedals: switch it off with its footswitch.")
+      : el("button", {style: {color: "var(--bad)"}, onclick: () => { send({type: "remove", room: R.id, id: s.id}); closeSheet(); }}, "Remove from board"));
 }
 
 // ------------------------------------------------------------------ MIDI page

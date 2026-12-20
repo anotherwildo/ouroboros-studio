@@ -64,6 +64,8 @@ pub trait RoomStage: Send {
 pub struct Room {
     pub id: u32,
     slots: Vec<Box<Slot>>,
+    /// The acoustic space, after the pedals (switched and set like a pedal).
+    space: Option<Box<Slot>>,
     stage: Option<Box<dyn RoomStage>>,
     input: InputSel,
     level: Smooth,
@@ -75,10 +77,19 @@ pub struct Room {
 }
 
 impl Room {
+    /// A slot by id: one of the pedals, or the space.
+    fn slot_mut(&mut self, id: u32) -> Option<&mut Box<Slot>> {
+        if let Some(s) = self.space.as_mut().filter(|s| s.id == id) {
+            return Some(s);
+        }
+        self.slots.iter_mut().find(|s| s.id == id)
+    }
+
     pub fn new(id: u32, input: InputSel, sr: f32, max_block: usize) -> Box<Self> {
         Box::new(Self {
             id,
             slots: Vec::with_capacity(MAX_SLOTS),
+            space: None,
             stage: None,
             input,
             level: Smooth::new(1.0, sr),
@@ -114,6 +125,32 @@ impl ExprAssign {
     pub fn from_source(mut self, src: usize) -> Self {
         self.src = src.min(SOURCES - 1);
         self
+    }
+}
+
+/// Run one slot: skip it when bypassed, crossfade while it switches so it never clicks.
+fn run_slot(slot: &mut Slot, bl: &mut [f32], br: &mut [f32], ctx: &Ctx, n: usize, fade_step: f32) {
+    let target = if slot.on { 1.0 } else { 0.0 };
+    if slot.fade == 0.0 && target == 0.0 {
+        return; // fully bypassed: skip it
+    }
+    if slot.fade == 1.0 && target == 1.0 {
+        slot.pedal.process(bl, br, ctx);
+        return;
+    }
+    slot.dry[0][..n].copy_from_slice(bl);
+    slot.dry[1][..n].copy_from_slice(br);
+    slot.pedal.process(bl, br, ctx);
+    let start = slot.fade;
+    let end = if target > start { (start + fade_step).min(1.0) } else { (start - fade_step).max(0.0) };
+    for i in 0..n {
+        let w = start + (end - start) * (i as f32 / n as f32);
+        bl[i] = slot.dry[0][i] * (1.0 - w) + bl[i] * w;
+        br[i] = slot.dry[1][i] * (1.0 - w) + br[i] * w;
+    }
+    slot.fade = end;
+    if slot.fade == 0.0 {
+        slot.pedal.reset();
     }
 }
 
@@ -154,6 +191,8 @@ pub enum Cmd {
     /// A footswitch CC that taps the tempo.
     TapCc(Option<u8>),
     Master(f32),
+    /// A room's acoustic space (or none).
+    Space { room: u32, slot: Option<Box<Slot>> },
     /// What runs after a room's pedals (its loop tracks), or none.
     Stage { room: u32, stage: Option<Box<dyn RoomStage>> },
 }
@@ -305,8 +344,8 @@ impl Engine {
                 let mut old = None;
                 if let Some(r) = self.room(room) {
                     let id = slot.as_ref().unwrap().id;
-                    if let Some(i) = r.slots.iter().position(|s| s.id == id) {
-                        old = Some(std::mem::replace(&mut r.slots[i], slot.take().unwrap()));
+                    if let Some(x) = r.slot_mut(id) {
+                        old = Some(std::mem::replace(x, slot.take().unwrap()));
                     }
                 }
                 for s in [slot, old].into_iter().flatten() {
@@ -324,16 +363,24 @@ impl Engine {
             }
             Cmd::SetOn { room, id, on } => {
                 if let Some(r) = self.room(room) {
-                    if let Some(s) = r.slots.iter_mut().find(|s| s.id == id) {
+                    if let Some(s) = r.slot_mut(id) {
                         s.on = on;
                     }
                 }
             }
             Cmd::Set { room, id, index, value } => {
                 if let Some(r) = self.room(room) {
-                    if let Some(s) = r.slots.iter_mut().find(|s| s.id == id) {
+                    if let Some(s) = r.slot_mut(id) {
                         s.pedal.set(index, value);
                     }
+                }
+            }
+            Cmd::Space { room, mut slot } => {
+                if let Some(r) = self.room(room) {
+                    std::mem::swap(&mut r.space, &mut slot);
+                }
+                if let Some(s) = slot {
+                    let _ = self.trash.push(Trash::Slot(s));
                 }
             }
             Cmd::ReplaceBoard { room, mut slots } => {
@@ -406,7 +453,7 @@ impl Engine {
             if sw.cc == cc {
                 let on = val >= 64;
                 if let Some(r) = self.rooms.iter_mut().find(|r| r.id == sw.room) {
-                    if let Some(s) = r.slots.iter_mut().find(|s| s.id == sw.slot) {
+                    if let Some(s) = r.slot_mut(sw.slot) {
                         s.on = on;
                         let _ = self.tx.push(Msg::On { room: sw.room, id: sw.slot, on });
                     }
@@ -461,7 +508,7 @@ impl Engine {
             }
             a.last = v;
             if let Some(r) = self.rooms.iter_mut().find(|r| r.id == a.room) {
-                if let Some(s) = r.slots.iter_mut().find(|s| s.id == a.slot) {
+                if let Some(s) = r.slot_mut(a.slot) {
                     s.pedal.set(a.param, v);
                     let _ = self.tx.push(Msg::Param { room: a.room, id: a.slot, index: a.param, value: v });
                 }
@@ -518,7 +565,7 @@ impl Engine {
         let ctx = Ctx { sr: self.sr, tempo: self.clock.tempo, beat: self.clock.beat, inserts };
         let fade_step = n as f32 / (0.006 * self.sr);
         for room in self.rooms.iter_mut() {
-            if room.buf[0].len() < n || room.slots.iter().any(|s| s.dry[0].len() < n) {
+            if room.buf[0].len() < n || room.slots.iter().chain(room.space.iter()).any(|s| s.dry[0].len() < n) {
                 continue; // built for smaller blocks than the host sends: stay silent, never crash
             }
             let [bl, br] = &mut room.buf;
@@ -555,30 +602,8 @@ impl Engine {
                 }
             }
             room.peak_in = room.peak_in.max(bl.iter().chain(br.iter()).fold(0.0f32, |m, v| m.max(v.abs())));
-            for slot in room.slots.iter_mut() {
-                let target = if slot.on { 1.0 } else { 0.0 };
-                if slot.fade == 0.0 && target == 0.0 {
-                    continue; // fully bypassed: skip it
-                }
-                if slot.fade == 1.0 && target == 1.0 {
-                    slot.pedal.process(bl, br, &ctx);
-                    continue;
-                }
-                // switching: crossfade dry and wet so it never clicks
-                slot.dry[0][..n].copy_from_slice(bl);
-                slot.dry[1][..n].copy_from_slice(br);
-                slot.pedal.process(bl, br, &ctx);
-                let start = slot.fade;
-                let end = if target > start { (start + fade_step).min(1.0) } else { (start - fade_step).max(0.0) };
-                for i in 0..n {
-                    let w = start + (end - start) * (i as f32 / n as f32);
-                    bl[i] = slot.dry[0][i] * (1.0 - w) + bl[i] * w;
-                    br[i] = slot.dry[1][i] * (1.0 - w) + br[i] * w;
-                }
-                slot.fade = end;
-                if slot.fade == 0.0 {
-                    slot.pedal.reset();
-                }
+            for slot in room.slots.iter_mut().chain(room.space.as_mut()) {
+                run_slot(slot, bl, br, &ctx, n, fade_step);
             }
             if let Some(st) = room.stage.as_mut() {
                 st.process(bl, br, &ctx);
@@ -610,7 +635,7 @@ impl Engine {
                 let _ = self.tx.push(Msg::Meter { room: room.id, input: room.peak_in, output: room.peak_out });
                 room.peak_in = 0.0;
                 room.peak_out = 0.0;
-                for s in room.slots.iter() {
+                for s in room.slots.iter().chain(room.space.iter()) {
                     let _ = self.tx.push(Msg::Reading { room: room.id, id: s.id, reading: s.pedal.reading() });
                 }
             }
