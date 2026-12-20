@@ -325,6 +325,7 @@ impl Control {
             slots: self.s.slots.clone(),
             expr: self.s.targets.iter().filter(|t| t.src == 0).filter_map(|t| pos(t.slot).map(|i| (i, t.key.clone(), t.heel, t.toe))).collect(),
             macros: self.s.targets.iter().filter(|t| t.src > 0).filter_map(|t| pos(t.slot).map(|i| (t.src, i, t.key.clone(), t.heel, t.toe))).collect(),
+            ..Default::default()
         }
     }
 

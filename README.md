@@ -18,7 +18,8 @@ song timeline come next (see the Ouroboros Studio plan).
 - **Knobs**: drag up and down (Shift for fine), scroll, double-click for the default.
   The ⋯ button opens every control, the pedal's presets and its footswitch.
 - **Presets**: save the whole board, or one pedal's settings. Board presets load
-  into any room.
+  into any room, with the knobs on every expression pedal (a pedal the studio
+  doesn't have yet is added; learn its CC).
 - **Expression pedals**: up to four, each with its own MIDI CC and its own
   controls from any room, each control with its own heel and toe positions.
   Pick a pedal's tab in the dock to learn its CC, assign knobs or move it on

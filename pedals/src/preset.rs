@@ -51,6 +51,13 @@ pub struct BoardPreset {
     /// (source 1–8, slot position, control key, heel, toe), for macros.
     #[serde(default)]
     pub macros: Vec<(usize, usize, String, f32, f32)>,
+    /// The studio's other expression pedals: (pedal 2–4 as 1–3, slot position,
+    /// control key, heel, toe). The plugin has one pedal and leaves these alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pedals: Vec<(usize, usize, String, f32, f32)>,
+    /// The names of the pedals the board uses, by pedal number (0 is the first).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pedal_names: Vec<String>,
 }
 
 /// The audio side of a pedal, built from its saved state.
@@ -184,7 +191,7 @@ mod tests {
         let mut a = SlotState::new(1, "drive:rodent", None);
         build_slot(&mut a, &env, 256);
         a.params.insert("distortion".into(), 9.0);
-        let p = BoardPreset { slots: vec![a.clone(), SlotState::new(2, "starfield", None)], expr: vec![(0, "filter".into(), 0.0, 1.0)], macros: vec![(3, 1, "mix".into(), 0.2, 0.8)] };
+        let p = BoardPreset { slots: vec![a.clone(), SlotState::new(2, "starfield", None)], expr: vec![(0, "filter".into(), 0.0, 1.0)], macros: vec![(3, 1, "mix".into(), 0.2, 0.8)], ..Default::default() };
         save_board(&lib, "My/Board", &p).unwrap();
         assert_eq!(board_names(&lib), vec!["MyBoard".to_string()]);
         let back = load_board(&lib, "MyBoard").unwrap();
