@@ -9,4 +9,5 @@ pub mod backend;
 pub mod loops;
 pub mod midi;
 pub mod studio;
+pub mod tutor;
 pub mod web;

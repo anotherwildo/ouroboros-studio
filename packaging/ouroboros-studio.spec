@@ -2,7 +2,7 @@
 # Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
 # (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
-%global fallback_version 0.3.1
+%global fallback_version 0.4.0
 %global debug_package %{nil}
 
 Name:           ouroboros-studio
@@ -119,6 +119,10 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %license LICENSE
 
 %changelog
+* Sun Dec 20 2026 anotherwildo - 0.4.0-1
+- Tutor button in the web UI: learn the studio with a local AI tutor through
+  Ollama, answering from its manual (optional: shown only while Ollama answers)
+
 * Sun Dec 20 2026 anotherwildo - 0.3.1-1
 - New ouroboros-suite package: installs every Ouroboros app and plugin at once
 
