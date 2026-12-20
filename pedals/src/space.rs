@@ -93,6 +93,15 @@ impl Space {
         ]
     }
 
+    /// The controls when it's a pedal on a board (the modelled spaces only:
+    /// a room IR is its own pedal). The indices match `specs()`.
+    pub fn pedal_specs() -> Vec<ParamSpec> {
+        let mut v = Self::specs();
+        v[0] = ParamSpec::choice("space", "Space", &SPACES[..IR], 2);
+        v[1] = ParamSpec::knob("mix", "Mix", 0.0, 100.0, 25.0, "%");
+        v
+    }
+
     /// A space, with the IR (already loaded) if there is one.
     pub fn new(sr: f32, ir: Option<&[Vec<f32>]>) -> Self {
         // the largest space at 150% (church: ~0.3 s of reflections, plus pre-delay)
@@ -264,6 +273,35 @@ fn read(buf: &[f32], w: usize, len: usize, d: f32) -> f32 {
     let f = p - i as f32;
     let a = buf[i % len];
     a + (buf[(i + 1) % len] - a) * f
+}
+
+/// A room IR as a pedal: the IR, with mix and width.
+pub struct RoomIr(Space);
+
+impl RoomIr {
+    pub fn specs() -> Vec<ParamSpec> {
+        vec![ParamSpec::knob("mix", "Mix", 0.0, 100.0, 25.0, "%")]
+    }
+    pub fn from_file(path: &Path, sr: f32) -> Result<Self, String> {
+        let mut s = Space::with_file(path, sr)?;
+        s.set(0, IR as f32);
+        s.set(1, 25.0);
+        Ok(Self(s))
+    }
+}
+
+impl Pedal for RoomIr {
+    fn process(&mut self, l: &mut [f32], r: &mut [f32], ctx: &Ctx) {
+        self.0.process(l, r, ctx)
+    }
+    fn set(&mut self, index: usize, value: f32) {
+        if index == 0 {
+            self.0.set(1, value);
+        }
+    }
+    fn reset(&mut self) {
+        self.0.reset()
+    }
 }
 
 /// The default mix for a space (the studio sets it when the space changes).

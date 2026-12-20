@@ -104,13 +104,13 @@ workflow builds the macOS version and attaches it to each `v*` release.
 | Pitch | Pitch shifter, pitch bend (whammy), harmonizer (two in-key voices), octaver, detune/doubler |
 | Modulation | Chorus, dimension chorus, flanger, through-zero flanger, phaser (4–12 stages), uni-vibe, vibrato, tremolo, harmonic tremolo, rotary speaker, auto-pan, ring modulator; all tempo-syncable with six wave shapes |
 | Delay | Rack 83 (SDE-3000 style), Bucket Brigade (Brigadier style) |
-| Reverb | Starfield (NightSky style: shimmer, resonant filter, freeze), Event Horizon (Blackhole style: gravity, reverse swell, feedback, freeze) |
+| Reverb | Starfield (NightSky style: shimmer, resonant filter, freeze), Event Horizon (Blackhole style: gravity, reverse swell, feedback, freeze), Room (vocal booth, studio, live room, hall, church, plate), Room IR (your own room impulse response) |
 | Rack | Rack compressor (FET, opto, VCA bus, vari-mu, multiband), dimension rack (four buttons) |
 | Amp & cab | NAM captures (.nam) and cabinet IRs (.wav); upload them from the browser |
 | Real gear | The Tube Amp Expander (TAE Control's controls, via `tae-core`), and **outboard inserts** through your interface |
 | Plugins | Any LV2 effect installed on Chunk (Guitarix, Dragonfly, x42, Calf …) |
 | Ouroboros FX | The looper's 18 effects |
-| Vocals | Vocal strip (low cut, mud, presence, air), de-esser, Tune (pitch correction to a key and scale, retune speed from natural to robotic), doubler |
+| Vocals | **Vocal Booth** (the whole chain in one: strip, de-esser, Tune, opto compressor, doubler and a space, with six starting points), vocal strip (low cut, mud, presence, air), de-esser, Tune (pitch correction to a key and scale, retune speed from natural to robotic), doubler |
 
 Names are original; the circuit each one follows is in its description.
 

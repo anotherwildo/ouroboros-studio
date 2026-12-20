@@ -48,11 +48,14 @@ pub fn entries() -> Vec<Entry> {
         e("bucket_brigade", "Bucket Brigade", "Delay", "", "#6b6f2a", "Analog BBD delay: dark, gritty repeats"),
         e("starfield", "Starfield", "Reverb", "", "#14213d", "Shimmer reverb with a resonant filter over the tail"),
         e("event_horizon", "Event Horizon", "Reverb", "", "#0b0b0b", "Huge reverb: gravity, reverse swells, feedback, freeze"),
+        e("room", "Room", "Reverb", "", "#2c4a52", "A real space around the sound: vocal booth, studio, live room, hall, church or plate"),
+        e("room_ir", "Room IR", "Reverb", "ir", "#1f3a40", "Your own room impulse response (WAV); long IRs stay light"),
         e("amp", "Amp (NAM capture)", "Amp & cab", "nam", "#8b5a2b", "A Neural Amp Modeler capture of an amp or pedal"),
         e("cab", "Cabinet (IR)", "Amp & cab", "ir", "#3d2b1f", "A cabinet impulse response (WAV)"),
         e("tae", "Tube Amp Expander", "Real gear", "", "#111111", "Your BOSS Waza TAE: rigs, cab, mics and effects"),
         e("outboard", "Outboard insert", "Real gear", "", "#5c5c5c", "Send through real gear on your interface and back"),
         e("lv2", "LV2 plugin", "Plugins", "lv2", "#4a4a6a", "Any LV2 effect installed on Chunk"),
+        e("vocal_booth", "Vocal Booth", "Vocals", "", "#2f5560", "The whole Ouroboros Vocal Booth: strip, de-esser, Tune, compressor, doubler and a space"),
         e("vocal_strip", "Vocal strip", "Vocals", "", "#e8e2d4", "Low cut, mud, presence and air for a voice"),
         e("de_esser", "De-esser", "Vocals", "", "#b9c4cc", "Tames harsh s and t sounds without dulling the voice"),
         e("tune", "Tune", "Vocals", "", "#3fa7a0", "Pitch correction to a key and scale, natural to robotic"),
@@ -163,9 +166,28 @@ pub fn build_with(kind: &str, file: Option<&str>, params: &std::collections::BTr
             let name = Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Cabinet".into());
             plain(Box::new(cab), Cab::specs(), &name)
         }
+        "vocal_booth" => {
+            let ir = match file {
+                Some(f) => Some(crate::cab::load_ir(&env.library.join(f), sr)?),
+                None => None,
+            };
+            plain(Box::new(crate::booth::Booth::new(sr, env.max_block, ir.as_deref())), crate::booth::Booth::specs(), "Vocal Booth")
+        }
         "vocal_strip" => plain(Box::new(crate::vocal::VocalStrip::new(sr)), crate::vocal::VocalStrip::specs(), "Vocal strip"),
         "de_esser" => plain(Box::new(crate::vocal::DeEsser::new(sr)), crate::vocal::DeEsser::specs(), "De-esser"),
         "tune" => plain(Box::new(crate::vocal::Tune::new(sr)), crate::vocal::Tune::specs(), "Tune"),
+        "room" => {
+            let mut sp = crate::space::Space::new(sr, None);
+            sp.set(0, 2.0);
+            sp.set(1, 25.0);
+            plain(Box::new(sp), crate::space::Space::pedal_specs(), "Room")
+        }
+        "room_ir" => {
+            let f = file.ok_or("Pick a room IR first")?;
+            let p = crate::space::RoomIr::from_file(&env.library.join(f), sr)?;
+            let name = Path::new(f).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Room IR".into());
+            plain(Box::new(p), crate::space::RoomIr::specs(), &name)
+        }
         // a room's acoustic space (not a pedal you add: every room has one)
         "space" => match file {
             Some(f) => {
