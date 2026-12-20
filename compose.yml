@@ -6,6 +6,9 @@ services:
     build: .
     container_name: ouroboros-studio
     restart: unless-stopped
+    labels:
+      # the updater below keeps this one container up to date (nothing else)
+      com.centurylinklabs.watchtower.enable: "true"
     user: "${UID:-1000}:${GID:-1000}"
     # host networking: the web UI on :7878 for every device on your network
     network_mode: host
@@ -27,3 +30,25 @@ services:
     ulimits:
       rtprio: 95
       memlock: -1
+
+  # Nightly updates: at 4:00 each morning, if a newer studio image has been
+  # published, download it and restart the studio on it (a few seconds), then
+  # delete the old image. Your session, loops and presets live in the library
+  # folder above, so they carry over. It only touches containers labelled
+  # for it. (The original containrrr/watchtower is archived; this is the
+  # maintained fork.) To update right away: docker compose pull && docker compose up -d
+  updater:
+    image: nickfedor/watchtower:latest
+    container_name: ouroboros-studio-updater
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/New_York}
+      WATCHTOWER_SCHEDULE: "0 0 4 * * *"
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_INCLUDE_RESTARTING: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    # SELinux (Fedora) otherwise keeps containers away from Docker's socket
+    security_opt:
+      - label:disable

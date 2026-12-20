@@ -220,6 +220,13 @@ and the TAE), your LV2 folder and `~/Music/Ouroboros Studio`, with real-time
 priority. The same file works on Fedora and Arch (on Arch, change the LV2 path
 to `/usr/lib/lv2`).
 
+**Updates:** GitHub publishes a new image with every change and release. The
+`updater` service in `compose.yml` checks at 4:00 each morning and, if there's
+a new one, downloads it and restarts the studio on it (your library folder
+carries over). To update right away instead: `docker compose pull && docker
+compose up -d`. Change the time with `WATCHTOWER_SCHEDULE` (seconds, minutes,
+hours, ...), or leave the `updater` service out to update only by hand.
+
 ## Your library
 
 `~/Music/Ouroboros Studio/`: `nam/` captures, `irs/` cabinet IRs,
