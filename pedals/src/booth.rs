@@ -131,16 +131,19 @@ impl Booth {
         b
     }
 
-    /// Swap in another space (one with a newly loaded room IR), keeping its settings.
-    pub fn replace_space(&mut self, mut s: Space, values: &[f32]) {
+    /// Swap in another space (one with a newly loaded room IR), keeping its
+    /// settings. The old one comes back, to be freed off the audio thread.
+    pub fn replace_space(&mut self, mut s: Space, values: &[f32]) -> Space {
         for (i, r) in self.routes.iter().enumerate() {
             if let (Some(5), Some(k)) = (r.stage, r.inner) {
                 if let Some(v) = values.get(i) {
-                    s.set(k, *v);
+                    if v.is_finite() {
+                        s.set(k, *v);
+                    }
                 }
             }
         }
-        self.space = s;
+        std::mem::replace(&mut self.space, s)
     }
 
     fn stage(&mut self, i: usize) -> &mut dyn Pedal {

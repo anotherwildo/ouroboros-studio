@@ -36,6 +36,25 @@ song timeline come next (see the Ouroboros Studio plan).
   patterns, BeatPad's kits (and kits you saved in BeatPad), level, and the room's
   pedals after it. The **Drums** pedal works in any room and in the plugin too.
 
+## Ouroboros Vocal Booth
+
+![Ouroboros Vocal Booth](docs/screenshot-vocal-booth.png)
+
+A vocal chain in a room, as its own app and CLAP/VST3 plugin, and as the
+Vocals room's sound in the studio (the same engine, `pedals/src/booth.rs`):
+strip → de-esser → Tune (pitch correction) → opto compressor → doubler →
+acoustic space → output. Each stage switches on and off without clicks; every
+control is a DAW parameter. Start from **Natural**, **Pop vocal**, **Hard
+tune**, **Radio**, **Big ballad** or **Dry booth**. For **Your IR**, pick a room
+IR from the library's `irs/` folder; it's saved with your project.
+
+```sh
+cargo xtask bundle ouroboros-vocal-booth --release   # target/bundled/: app, .clap, .vst3
+```
+
+The macOS build (Apple Silicon and Intel) is on the releases page with the
+Pedalboard's.
+
 ## Acoustic space
 
 Every room has an acoustic space after its pedals and before its loop tracks:

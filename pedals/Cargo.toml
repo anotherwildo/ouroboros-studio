@@ -1,6 +1,6 @@
 [package]
 name = "ouroboros-pedals"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Ouroboros Studio's pedalboard: the real-time board engine and every pedal (drives, modulation, pitch, delays, reverbs, rack gear, NAM amps, IR cabs, outboard inserts). Pure Rust; shared by the studio, the pedalboard plugin, and Mac/iOS versions."

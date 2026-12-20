@@ -218,25 +218,10 @@ impl Studio {
             sl.params.insert("decay".into(), 1.2);
         }
         self.resend_room(d);
-        // the Vocals room: a vocal chain in a vocal booth
+        // the Vocals room: Ouroboros Vocal Booth, the same engine as its own app and
+        // plugin (it brings its own space, so the room's stays off)
         let v = self.s.rooms[3].id;
-        for k in ["vocal_strip", "de_esser", "tune", "rack_comp", "doubler"] {
-            let _ = self.add_pedal(v, k, None, None);
-        }
-        let vr = &mut self.s.rooms[3];
-        for sl in vr.slots.iter_mut() {
-            match sl.kind.as_str() {
-                // in the chain, ready, but off until wanted
-                "tune" | "doubler" => sl.on = false,
-                "rack_comp" => {
-                    sl.params.insert("style".into(), 1.0); // opto: smooth, the vocal classic
-                }
-                _ => {}
-            }
-        }
-        if let Some(sp) = vr.space.as_mut() {
-            sp.on = true; // the vocal booth (the first space)
-        }
+        let _ = self.add_pedal(v, "vocal_booth", None, None);
         self.resend_room(v);
         // a starter guitar board
         let g = self.s.rooms[0].id;

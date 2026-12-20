@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ouroboros Vocal Booth
+GenericName=Vocal chain
+Comment=A vocal chain in a room: strip, de-esser, pitch correction, compressor, doubler and a space
+Exec=ouroboros-vocal-booth
+Icon=ouroboros-vocal-booth
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=vocal;voice;pitch correction;de-esser;reverb;compressor;
