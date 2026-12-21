@@ -30,6 +30,8 @@ pub fn loop_ccs() -> Vec<(u8, Action)> {
         v.push((40 + t as u8, Action::UndoRedo(t)));
         v.push((80 + t as u8, Action::Stop(t)));
         v.push((86 + t as u8, Action::Clear(t)));
+        // the MIDImix's Rec Arm buttons (and the looper's own number for it)
+        v.push((30 + t as u8, Action::StopClear(t)));
     }
     v.push((ALL, Action::AllStartStop));
     v.push((UNDO_LAST, Action::UndoRedoLast));

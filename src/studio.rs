@@ -391,6 +391,35 @@ impl Studio {
         }
     }
 
+    /// A MIDImix fader or knob moved (for the room the controllers control).
+    fn mix_cc(&mut self, room: u32, m: crate::midimix::Mix, value: u8) {
+        use crate::midimix::Mix;
+        let v = value as f32 / 127.0;
+        match m {
+            Mix::Master => {
+                self.s.master = v;
+                self.remote.send(Cmd::Master(v));
+            }
+            Mix::RoomLevel => {
+                if let Some(r) = self.s.rooms.iter_mut().find(|r| r.id == room) {
+                    r.level = v;
+                    self.send_room_cfg(room);
+                }
+            }
+            Mix::LoopLevel(t) | Mix::LoopPan(t) => {
+                let Some(r) = self.s.rooms.iter_mut().find(|r| r.id == room) else { return };
+                let Some(l) = self.loops.get_mut(&room) else { return };
+                if let Mix::LoopLevel(_) = m {
+                    r.loops.levels[t] = v;
+                    l.level(t, v);
+                } else {
+                    r.loops.pans[t] = v * 2.0 - 1.0;
+                    l.pan(t, r.loops.pans[t]);
+                }
+            }
+        }
+    }
+
     fn room_name(&self, id: u32) -> String {
         self.s.rooms.iter().find(|r| r.id == id).map(|r| r.name.clone()).unwrap_or_default()
     }
@@ -910,6 +939,13 @@ impl Studio {
                 self.message = Some(format!("The MC6 Pro ({name}) now has the studio bank. It controls {}; ROOM -/+ moves it.", self.room_name(target)));
                 self.changed();
             }
+            "midimix_program" => {
+                let name = crate::midimix::write()?;
+                let target = if self.s.rooms.iter().any(|r| r.id == room) { room } else { self.s.rooms.first().map(|r| r.id).ok_or("No rooms yet")? };
+                self.mc6_follow(target);
+                self.message = Some(format!("The MIDImix ({name}) now has the studio layout. It controls {}; Solo + Rec Arm 7/8 moves it.", self.room_name(target)));
+                self.changed();
+            }
             "mc6_room" => {
                 if self.s.rooms.iter().any(|r| r.id == room) {
                     self.mc6_follow(room);
@@ -1068,6 +1104,12 @@ impl Studio {
                                 self.message = Some(format!("The MC6 Pro now controls {}", self.room_name(to)));
                                 changed = true;
                             }
+                        }
+                    }
+                    if self.learn.is_none() {
+                        if let (Some(r), Some(m)) = (self.s.mc6_room, crate::midimix::mix(cc)) {
+                            self.mix_cc(r, m, value);
+                            changed = true;
                         }
                     }
                     match self.learn.take() {
@@ -1255,6 +1297,28 @@ mod tests {
         st.action(&json!({"type": "remove", "room": bass, "id": b0})).unwrap();
         let b1 = st.s.rooms[1].slots[0].id;
         assert!(st.s.switches.iter().any(|t| t.cc == crate::mc6::PEDAL && t.slot == b1));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn midimix_faders_move_the_controlled_room() {
+        let home = std::env::temp_dir().join(format!("studio-midimix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mut st = studio(&home);
+        let bass = st.s.rooms[1].id;
+        st.action(&json!({"type": "mc6_room", "room": bass})).unwrap();
+        let mm = crate::midimix::mix;
+        st.mix_cc(bass, mm(crate::midimix::LOOP_LEVEL + 2).unwrap(), 127);
+        st.mix_cc(bass, mm(crate::midimix::LOOP_PAN).unwrap(), 0);
+        st.mix_cc(bass, mm(crate::midimix::ROOM_LEVEL).unwrap(), 0);
+        st.mix_cc(bass, mm(crate::midimix::MASTER).unwrap(), 127);
+        let r = &st.s.rooms[1];
+        assert_eq!(r.loops.levels[2], 1.0);
+        assert_eq!(r.loops.pans[0], -1.0);
+        assert_eq!(r.level, 0.0);
+        assert_eq!(st.s.master, 1.0);
+        // the Rec Arm buttons' stop/clear CCs reach the room's loops
+        assert!(r.loops.footswitches.contains(&(30, crate::loops::LoopAction::StopClear(0))));
         let _ = std::fs::remove_dir_all(&home);
     }
 

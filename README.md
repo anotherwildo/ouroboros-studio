@@ -36,7 +36,27 @@ song timeline come next (see the Ouroboros Studio plan).
   patterns, BeatPad's kits (and kits you saved in BeatPad), level, and the room's
   pedals after it. The **Drums** pedal works in any room and in the plugin too.
 
-## Morningstar MC6 Pro
+## Controller profiles
+
+The **MIDI** page sets up a controller for the studio in one click: it writes
+the layout into the controller over USB and maps it here. Both work on the room
+chosen under *Controllers control*; ROOM −/+ on either moves them.
+
+### Akai MIDImix
+
+The Ouroboros looper's MIDImix layout, for the studio:
+
+| Strip | Fader | Top knob | Mute | Rec Arm | Solo + Mute |
+|---|---|---|---|---|---|
+| 1–6 | loop level | loop pan | record/dub/play | stop (again: clear) | undo/redo |
+| 7 | the room's level | | all start/stop | stop all | room − |
+| 8 | | | undo last loop | tap tempo | room + |
+| master | studio output | | | | |
+
+The other knobs and fader 8 send CCs 1–18 and 116, free for Learn (an expression
+pedal slot, say).
+
+### Morningstar MC6 Pro
 
 Plug the MC6 Pro in over USB, pick an empty bank on it, open the **MIDI** page
 and press **Program MC6 Pro**. The studio writes a bank of four pages:
@@ -51,7 +71,8 @@ and press **Program MC6 Pro**. The studio writes a bank of four pages:
 The MC6 controls one room at a time; ROOM −/+ (or the list on the MIDI page)
 moves it. Double tap isn't used: the MC6 sends a switch's press on the first
 tap anyway, so a double tap would also record or stop. Any other controller
-works with the **Learn** buttons.
+works with the **Learn** buttons. The MC6 and the MIDImix send the same CCs for
+the same jobs, so you can use both at once.
 
 ## Ouroboros Vocal Booth
 
