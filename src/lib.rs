@@ -7,6 +7,7 @@ pub use ouroboros_pedals::lv2host;
 
 pub mod backend;
 pub mod loops;
+pub mod mc6;
 pub mod midi;
 pub mod studio;
 pub mod tutor;

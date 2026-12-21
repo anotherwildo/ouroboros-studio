@@ -36,6 +36,23 @@ song timeline come next (see the Ouroboros Studio plan).
   patterns, BeatPad's kits (and kits you saved in BeatPad), level, and the room's
   pedals after it. The **Drums** pedal works in any room and in the plugin too.
 
+## Morningstar MC6 Pro
+
+Plug the MC6 Pro in over USB, pick an empty bank on it, open the **MIDI** page
+and press **Program MC6 Pro**. The studio writes a bank of four pages:
+
+| Page | Switches | Press | Hold |
+|---|---|---|---|
+| 1 | TRK 1–6 | record / dub / play | undo / redo |
+| 2 | STOP 1–6 | stop | clear |
+| 3 | ALL, UNDO, TAP, ROOM −, ROOM +, CLR ALL | all start/stop, undo last, tap tempo, previous / next room | ALL: stop all; CLR ALL: clear every loop |
+| 4 | PDL 1–6 | the room's first six pedals on/off | |
+
+The MC6 controls one room at a time; ROOM −/+ (or the list on the MIDI page)
+moves it. Double tap isn't used: the MC6 sends a switch's press on the first
+tap anyway, so a double tap would also record or stop. Any other controller
+works with the **Learn** buttons.
+
 ## Ouroboros Vocal Booth
 
 ![Ouroboros Vocal Booth](docs/screenshot-vocal-booth.png)

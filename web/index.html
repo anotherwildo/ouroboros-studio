@@ -828,6 +828,7 @@ function openMidi() {
     el("p", {class: "small"}, "Everything that comes in on the studio's MIDI input goes through these routes, with MIDI Bridge's processing. The route to the studio feeds the expression pedal, footswitches and MIDI learn."),
     routes,
     clockBox(),
+    mc6Box(),
     el("div", {style: {display: "flex", gap: "8px", margin: "10px 0"}},
       el("button", {onclick: () => send({type: "midi_route_add"})}, "+ Route to the studio"),
       el("button", {onclick: () => send({type: "midi_route_add", out: 0})}, "+ Route to MIDI out 1"),
@@ -851,6 +852,24 @@ function clockBox() {
       el("button", {class: "mini", onclick: () => { send({type: "tap_learn"}); toast("Press the footswitch now"); }}, "Learn"),
       C.tap_cc !== null && C.tap_cc !== undefined ? el("button", {class: "mini", onclick: () => send({type: "tap_forget"})}, "Remove") : null),
     el("p", {class: "small", style: {margin: 0}}, "Clock goes out with Start on the next bar. To follow clock, let clock pass on the route to the studio (it does unless you untick it)."));
+}
+function mc6Box() {
+  const cur = S.mc6_room;
+  const pick = el("select", {onchange: e => send({type: "mc6_room", room: +e.target.value})},
+    ...S.rooms.map(r => el("option", {value: r.id, selected: (cur ?? room) === r.id}, r.name)));
+  return el("div", {class: "param", style: {margin: "12px 0", display: "flex", flexDirection: "column", gap: "8px"}},
+    el("b", {}, "Morningstar MC6 Pro"),
+    el("p", {class: "small", style: {margin: 0}},
+      "Writes a studio bank into the MC6 Pro's current bank over USB, so pick an empty bank on the MC6 first. ",
+      "Page 1: TRK 1–6 record/dub/play (hold: undo). Page 2: STOP 1–6 (hold: clear). ",
+      "Page 3: ALL (hold: stop all), UNDO, TAP, ROOM −, ROOM +, CLR ALL (hold). Page 4: PDL 1–6 turn the room's first six pedals on and off."),
+    el("div", {style: {display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap"}},
+      el("span", {class: "small"}, "Controls"), pick,
+      el("button", {class: "primary", onclick: () => { toast("Writing the bank to the MC6 Pro…"); send({type: "mc6_program", room: +pick.value}); }}, "Program MC6 Pro"),
+      cur !== null && cur !== undefined ? el("button", {class: "mini", onclick: () => send({type: "mc6_forget"})}, "Stop using") : null),
+    el("p", {class: "small", style: {margin: 0}}, cur !== null && cur !== undefined
+      ? `The MC6 Pro controls ${(S.rooms.find(r => r.id === cur) || {}).name || "a room"}. ROOM −/+ on the MC6 (or this list) moves it to another room.`
+      : "Not set up yet."));
 }
 $("#midiBtn").onclick = () => { midiOpen = true; openMidi(); };
 let midiOpen = false;
