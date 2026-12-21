@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libjack-jackd2-dev liblilv-dev libasound2-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock README.md ./
 COPY src src
 COPY web web
 COPY pedals pedals
