@@ -854,22 +854,31 @@ function clockBox() {
     el("p", {class: "small", style: {margin: 0}}, "Clock goes out with Start on the next bar. To follow clock, let clock pass on the route to the studio (it does unless you untick it)."));
 }
 function mc6Box() {
-  const cur = S.mc6_room;
+  const cur = S.mc6_room, set = cur !== null && cur !== undefined;
+  const target = () => +pick.value;
   const pick = el("select", {onchange: e => send({type: "mc6_room", room: +e.target.value})},
-    ...S.rooms.map(r => el("option", {value: r.id, selected: (cur ?? room) === r.id}, r.name)));
+    ...S.rooms.map(r => el("option", {value: r.id, selected: (set ? cur : room) === r.id}, r.name)));
+  const card = (title, text, button, kind) => el("div", {style: {display: "flex", flexDirection: "column", gap: "6px", padding: "8px 0", borderTop: "1px solid var(--border)"}},
+    el("b", {class: "small"}, title), el("p", {class: "small", style: {margin: 0}}, text),
+    el("div", {}, el("button", {class: "mini", onclick: () => { toast(`Writing to the ${button}…`); send({type: kind, room: target()}); }}, `Program ${button}`)));
   return el("div", {class: "param", style: {margin: "12px 0", display: "flex", flexDirection: "column", gap: "8px"}},
-    el("b", {}, "Morningstar MC6 Pro"),
-    el("p", {class: "small", style: {margin: 0}},
-      "Writes a studio bank into the MC6 Pro's current bank over USB, so pick an empty bank on the MC6 first. ",
-      "Page 1: TRK 1–6 record/dub/play (hold: undo). Page 2: STOP 1–6 (hold: clear). ",
-      "Page 3: ALL (hold: stop all), UNDO, TAP, ROOM −, ROOM +, CLR ALL (hold). Page 4: PDL 1–6 turn the room's first six pedals on and off."),
+    el("b", {}, "Controller profiles"),
+    el("p", {class: "small", style: {margin: 0}}, "One click sets up a controller for the studio: it writes the layout into the controller over USB and maps it here. Any other controller works with the Learn buttons."),
     el("div", {style: {display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap"}},
-      el("span", {class: "small"}, "Controls"), pick,
-      el("button", {class: "primary", onclick: () => { toast("Writing the bank to the MC6 Pro…"); send({type: "mc6_program", room: +pick.value}); }}, "Program MC6 Pro"),
-      cur !== null && cur !== undefined ? el("button", {class: "mini", onclick: () => send({type: "mc6_forget"})}, "Stop using") : null),
-    el("p", {class: "small", style: {margin: 0}}, cur !== null && cur !== undefined
-      ? `The MC6 Pro controls ${(S.rooms.find(r => r.id === cur) || {}).name || "a room"}. ROOM −/+ on the MC6 (or this list) moves it to another room.`
-      : "Not set up yet."));
+      el("span", {class: "small"}, "Controllers control"), pick,
+      set ? el("button", {class: "mini", onclick: () => send({type: "mc6_forget"})}, "Stop using") : null),
+    el("p", {class: "small", style: {margin: 0}}, set
+      ? `Loops, faders and pedal switches act on ${(S.rooms.find(r => r.id === cur) || {}).name || "a room"}. ROOM −/+ on a controller moves them to another room.`
+      : "No controller set up yet."),
+    card("Morningstar MC6 Pro",
+      "Writes a bank into the bank showing on the MC6, so pick an empty one first. Page 1: TRK 1–6 record/dub/play (hold: undo). Page 2: STOP 1–6 (hold: clear). Page 3: ALL (hold: stop all), UNDO, TAP, ROOM −, ROOM +, CLR ALL (hold). Page 4: PDL 1–6 turn the room's first six pedals on and off.",
+      "MC6 Pro", "mc6_program"),
+    card("Akai MIDImix",
+      "The looper layout: strips 1–6 are loops 1–6 (fader: level, top knob: pan, Mute: record/dub/play, Rec Arm: stop, again to clear, Solo + Mute: undo). Strip 7: room level, all start/stop, stop all, room −. Strip 8: undo last, tap tempo, room +. Master fader: studio output. The other knobs are free for Learn.",
+      "MIDImix", "midimix_program"),
+    el("div", {style: {padding: "8px 0", borderTop: "1px solid var(--border)"}},
+      el("b", {class: "small"}, "Akai MPD218"),
+      el("p", {class: "small", style: {margin: "6px 0 0"}}, "No one-click layout yet: its knobs and pads work with the Learn buttons. Playing the Drums room from its pads is planned.")));
 }
 $("#midiBtn").onclick = () => { midiOpen = true; openMidi(); };
 let midiOpen = false;

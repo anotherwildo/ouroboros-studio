@@ -2,7 +2,7 @@
 # Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
 # (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
-%global fallback_version 0.4.0
+%global fallback_version 0.4.1
 %global debug_package %{nil}
 
 Name:           ouroboros-studio
@@ -119,6 +119,9 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %license LICENSE
 
 %changelog
+* Sun Dec 20 2026 anotherwildo - 0.4.1-1
+- Controller profiles on the MIDI page: program a Morningstar MC6 Pro or an Akai MIDImix in one click
+
 * Sun Dec 20 2026 anotherwildo - 0.3.2-1
 - Program a Morningstar MC6 Pro from the MIDI page; ROOM -/+ moves it between rooms
 
