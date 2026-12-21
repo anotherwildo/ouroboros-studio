@@ -119,6 +119,9 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %license LICENSE
 
 %changelog
+* Sun Dec 20 2026 anotherwildo - 0.3.2-1
+- Program a Morningstar MC6 Pro from the MIDI page; ROOM -/+ moves it between rooms
+
 * Sun Dec 20 2026 anotherwildo - 0.4.0-1
 - Tutor button in the web UI: learn the studio with a local AI tutor through
   Ollama, answering from its manual (optional: shown only while Ollama answers)

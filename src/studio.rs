@@ -89,6 +89,9 @@ pub struct Session {
     #[serde(default)]
     pub clock: ClockCfg,
     pub switches: Vec<SwitchState>,
+    /// The room a Morningstar MC6 Pro (programmed from the MIDI page) controls.
+    #[serde(default)]
+    pub mc6_room: Option<u32>,
     pub tempo: f64,
     pub master: f32,
     pub next_id: u32,
@@ -159,6 +162,7 @@ impl Studio {
                 pedals: vec![new_pedal(0)],
                 clock: ClockCfg::default(),
                 switches: vec![],
+                mc6_room: None,
                 tempo: 120.0,
                 master: 1.0,
                 next_id: 1,
@@ -385,6 +389,27 @@ impl Studio {
         for id in self.s.rooms.iter().map(|r| r.id).collect::<Vec<_>>() {
             self.loop_cfg_changed(id);
         }
+    }
+
+    fn room_name(&self, id: u32) -> String {
+        self.s.rooms.iter().find(|r| r.id == id).map(|r| r.name.clone()).unwrap_or_default()
+    }
+
+    /// Point the MC6 Pro's bank at a room: its loops, its first six pedals,
+    /// and tap tempo. The CCs leave whatever room had them before.
+    fn mc6_follow(&mut self, room: u32) {
+        for cc in crate::mc6::all_ccs() {
+            self.free_cc(cc, false);
+        }
+        self.s.mc6_room = Some(room);
+        self.s.clock.tap_cc = Some(crate::mc6::TAP);
+        if let Some(r) = self.s.rooms.iter_mut().find(|r| r.id == room) {
+            r.loops.footswitches.extend(crate::mc6::loop_ccs());
+            for (k, sl) in r.slots.iter().take(6).enumerate() {
+                self.s.switches.push(SwitchState { cc: crate::mc6::PEDAL + k as u8, room, slot: sl.id });
+            }
+        }
+        self.resend_controls();
     }
 
     /// Take a footswitch CC away from whatever else had it. A switch can still
@@ -690,6 +715,18 @@ impl Studio {
 
     /// Apply one action from the web UI. Returns an error message for the UI to show.
     pub fn action(&mut self, a: &Value) -> Result<(), String> {
+        self.action_inner(a)?;
+        // the MC6 Pro's PDL switches follow the pedals on its room's board
+        let typ = a.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let room = a.get("room").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        if self.s.mc6_room == Some(room) && matches!(typ, "add_pedal" | "remove" | "move" | "load_board") {
+            self.mc6_follow(room);
+            self.changed();
+        }
+        Ok(())
+    }
+
+    fn action_inner(&mut self, a: &Value) -> Result<(), String> {
         let s = |k: &str| a.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
         let u = |k: &str| a.get(k).and_then(|v| v.as_u64()).map(|v| v as u32);
         let f = |k: &str| a.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
@@ -866,6 +903,27 @@ impl Studio {
                 self.changed();
             }
             "cancel_learn" => self.learn = None,
+            "mc6_program" => {
+                let name = crate::mc6::write()?;
+                let target = if self.s.rooms.iter().any(|r| r.id == room) { room } else { self.s.rooms.first().map(|r| r.id).ok_or("No rooms yet")? };
+                self.mc6_follow(target);
+                self.message = Some(format!("The MC6 Pro ({name}) now has the studio bank. It controls {}; ROOM -/+ moves it.", self.room_name(target)));
+                self.changed();
+            }
+            "mc6_room" => {
+                if self.s.rooms.iter().any(|r| r.id == room) {
+                    self.mc6_follow(room);
+                    self.changed();
+                }
+            }
+            "mc6_forget" => {
+                for cc in crate::mc6::all_ccs() {
+                    self.free_cc(cc, false);
+                }
+                self.s.mc6_room = None;
+                self.resend_controls();
+                self.changed();
+            }
             "loop" => {
                 let t = u("track").unwrap_or(0) as usize;
                 let a = crate::loops::parse_action(&s("do").unwrap_or_default(), t).ok_or("Unknown loop action")?;
@@ -1000,6 +1058,18 @@ impl Studio {
                 }
                 Msg::Cc { channel, cc, value } => {
                     self.live.last_cc = Some((channel, cc, value));
+                    if self.learn.is_none() && value >= 64 && (cc == crate::mc6::ROOM_PREV || cc == crate::mc6::ROOM_NEXT) {
+                        if let Some(cur) = self.s.mc6_room {
+                            let n = self.s.rooms.len();
+                            if let Some(i) = self.s.rooms.iter().position(|r| r.id == cur) {
+                                let j = if cc == crate::mc6::ROOM_NEXT { (i + 1) % n } else { (i + n - 1) % n };
+                                let to = self.s.rooms[j].id;
+                                self.mc6_follow(to);
+                                self.message = Some(format!("The MC6 Pro now controls {}", self.room_name(to)));
+                                changed = true;
+                            }
+                        }
+                    }
                     match self.learn.take() {
                         Some(Learn::Expression { pedal }) => {
                             if pedal < self.s.pedals.len() {
@@ -1118,6 +1188,7 @@ impl Studio {
             "max_pedals": board::PEDALS,
             "clock": self.s.clock,
             "switches": self.s.switches,
+            "mc6_room": self.s.mc6_room,
             "tempo": self.s.tempo,
             "master": self.s.master,
             "catalog": catalog,
@@ -1156,6 +1227,35 @@ mod tests {
     fn studio(home: &std::path::Path) -> Studio {
         let (_engine, remote) = board::Engine::new(48000.0, 256);
         Studio::new(48000.0, 256, home.to_path_buf(), remote, false)
+    }
+
+    #[test]
+    fn mc6_follows_a_room_and_its_pedals() {
+        let home = std::env::temp_dir().join(format!("studio-mc6-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mut st = studio(&home);
+        let guitar = st.s.rooms[0].id;
+        let bass = st.s.rooms[1].id;
+        st.action(&json!({"type": "mc6_room", "room": guitar})).unwrap();
+        let fs = |st: &Studio, room: u32| st.s.rooms.iter().find(|r| r.id == room).unwrap().loops.footswitches.clone();
+        assert!(fs(&st, guitar).contains(&(20, crate::loops::LoopAction::RecPlay(0))));
+        assert!(fs(&st, guitar).contains(&(86, crate::loops::LoopAction::Clear(0))));
+        assert_eq!(st.s.clock.tap_cc, Some(crate::mc6::TAP));
+        let first = st.s.rooms[0].slots[0].id;
+        assert!(st.s.switches.iter().any(|t| t.cc == crate::mc6::PEDAL && t.room == guitar && t.slot == first));
+        // over to the bass room: the guitar room lets go of every CC
+        st.action(&json!({"type": "mc6_room", "room": bass})).unwrap();
+        assert!(fs(&st, guitar).is_empty());
+        assert!(fs(&st, bass).contains(&(20, crate::loops::LoopAction::RecPlay(0))));
+        assert!(st.s.switches.iter().all(|t| t.room != guitar || t.cc < 50 || t.cc > 55));
+        // pedals added to the bass board get PDL switches; remove one and PDL 1 moves on
+        st.action(&json!({"type": "add_pedal", "room": bass, "kind": "mod:chorus"})).unwrap();
+        st.action(&json!({"type": "add_pedal", "room": bass, "kind": "rack83"})).unwrap();
+        let b0 = st.s.rooms[1].slots[0].id;
+        st.action(&json!({"type": "remove", "room": bass, "id": b0})).unwrap();
+        let b1 = st.s.rooms[1].slots[0].id;
+        assert!(st.s.switches.iter().any(|t| t.cc == crate::mc6::PEDAL && t.slot == b1));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
