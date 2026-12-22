@@ -19,7 +19,7 @@ button:hover{border-color:#3a424e}
 button.primary{background:var(--accent);color:#1a1205;border-color:var(--accent);font-weight:600}
 button:disabled{opacity:.4;cursor:default}
 button.on{background:#2b2312;border-color:var(--accent);color:var(--accent)}
-select,input[type=text],input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+select,input[type=text],input[type=password],input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
 header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}
 .brand{font-weight:700;letter-spacing:.02em;display:flex;align-items:center;gap:8px}
 .brand svg{width:22px;height:22px}
@@ -161,6 +161,8 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 .tutor .ans p{margin:0 0 .5em}.tutor .ans ol,.tutor .ans ul{margin:0 0 .5em;padding-left:1.3em}
 .tutor .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .tutor input{flex:1;min-width:0}
+select.tab.addroom{width:auto;cursor:pointer}
+.empty{max-width:520px;margin:12vh auto;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
 </style>
 </head>
 <body>
@@ -169,9 +171,10 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
   <div class="tabs" id="tabs"></div>
   <div class="spacer"></div>
   <button id="tutorBtn" title="Learn the studio with a local AI tutor (Ollama)" hidden>Tutor</button>
+  <button id="jamBtn" title="Jam with other players: each partner can be a room's input">Jam</button>
   <button id="midiBtn" title="MIDI routes">MIDI</button>
   <span class="small">Tempo</span><input type="number" id="tempo" min="20" max="300" style="width:70px"><button id="tap">Tap</button>
-  <span class="small">Out</span><span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
+  <span class="small">Master</span><select id="masterOut" title="The interface outputs the master mix goes to"></select><span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
   <span id="conn" class="small"></span>
 </header>
 <main id="main"></main>
@@ -198,6 +201,7 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 "use strict";
 let S = null;            // studio state
 let L = {};              // live readings
+let J = {available: false, on: false};  // the jam: who's in, which partner is in which slot
 let LP = {};             // live loop tracks, by room id
 let room = null;         // selected room id
 let ws = null;
@@ -232,14 +236,17 @@ function connect() {
     const m = JSON.parse(ev.data);
     if (m.state) {
       const msg = m.state.message, old = S && S.message;
+      const before = S ? new Set(S.rooms.map(r => r.id)) : null;
       S = m.state;
+      // a room just added: go to it
+      if (before) { const added = S.rooms.find(r => !before.has(r.id)); if (added) room = added.id; }
       if (msg && msg !== old) toast(msg);
       if (room === null || !S.rooms.find(r => r.id === room)) room = S.rooms[0] && S.rooms[0].id;
       if (dragKnob) pending = true; else render();
       if (midiOpen && $("#sheet").classList.contains("open") && document.activeElement?.tagName !== "INPUT") openMidi();
     }
     if (m.error) toast(m.error);
-    if (m.live) { L = m.live; LP = m.loops || {}; live(); loopsLive(); }
+    if (m.live) { L = m.live; LP = m.loops || {}; const key = () => JSON.stringify([J.slots || null, J.connected, J.available, J.on]); const was = key(); J = m.jam || J; live(); loopsLive(); if (was !== key()) jamChanged(); }
   };
 }
 
@@ -280,21 +287,37 @@ function render() {
   // tabs
   const tabs = $("#tabs"); tabs.innerHTML = "";
   for (const r of S.rooms) tabs.append(el("button", {class: "tab" + (r.id === room ? " sel" : ""), onclick: () => { room = r.id; render(); }}, r.name));
-  tabs.append(el("button", {class: "tab", title: "Add a room", onclick: () => { const n = prompt("Room name", "New room"); if (n) send({type: "add_room", name: n}); }}, "+"));
+  // add a room of any type, as many of each as you like
+  tabs.append(el("select", {class: "tab addroom", title: "Add a room", onchange: e => { if (e.target.value) send({type: "add_room", kind: e.target.value}); e.target.value = ""; }},
+    el("option", {value: ""}, "+ Room"), (S.room_kinds || []).map(k => el("option", {value: k.kind}, k.label))));
+  const mo = $("#masterOut"), n = (S.io && S.io.outputs) || 2;
+  if (document.activeElement !== mo) {
+    mo.innerHTML = "";
+    for (let i = 0; i + 1 < n; i += 2) mo.append(el("option", {value: i, selected: S.master_out === i}, `Out ${i + 1}+${i + 2}`));
+  }
+  $("#jamBtn").classList.toggle("on", !!J.on);
   if (document.activeElement !== $("#tempo")) $("#tempo").value = Math.round(S.tempo * 10) / 10;
   $("#tempo").disabled = $("#tap").disabled = !!(S.clock && S.clock.follow);
   $("#tempo").title = S.clock && S.clock.follow ? "Following incoming MIDI clock" : "";
 
+  if (!S.rooms.some(r => r.id === room) && S.rooms.length) room = S.rooms[0].id;
   const R = S.rooms.find(r => r.id === room);
   const main = $("#main"); main.innerHTML = "";
-  if (!R) return;
+  if (!R) {
+    main.append(el("div", {class: "empty"}, el("h2", {}, "No rooms yet"),
+      el("p", {class: "small"}, "Add a room for each instrument, mic or jam partner. You can have as many of each as you like."),
+      el("div", {style: {display: "flex", gap: "8px", flexWrap: "wrap", justifyContent: "center"}},
+        (S.room_kinds || []).map(k => el("button", {onclick: () => send({type: "add_room", kind: k.kind})}, k.label)))));
+    dockRender();
+    return;
+  }
   main.append(roomBar(R));
   const board = el("div", {class: "board" + (assigning ? " assigning" : ""), id: "board"});
   board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), inputName(R.input)));
   R.slots.forEach((s, i) => board.append(pedal(R, s, i)));
   board.append(el("button", {class: "add", onclick: () => openCatalog(R.id)}, "+ Add pedal"));
   if (R.space) board.append(spaceCard(R));
-  board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), "Out"));
+  board.append(el("div", {class: "jack"}, el("div", {class: "plug"}), outputName(R.output)));
   main.append(board);
   main.append(loopsPanel(R));
   dockRender();
@@ -304,13 +327,39 @@ function render() {
 function inputName(i) {
   if (i.kind === "mono") return "In " + (i.input + 1);
   if (i.kind === "stereo") return "In " + (i.input + 1) + "+" + (i.input + 2);
+  if (i.kind === "jam") { const who = J.slots && J.slots[i.input]; return who ? "Jam: " + who : "Jam partner " + (i.input + 1); }
   return "No input";
 }
+function outputName(o) {
+  if (!o || o.kind === "master") return "Master";
+  if (o.kind === "mono") return "Out " + (o.output + 1);
+  return "Out " + (o.output + 1) + "+" + (o.output + 2);
+}
+// every input the interface has, its pairs, and the jam partners
+function inputChoices() {
+  const n = (S.io && S.io.inputs) || 4, c = [];
+  for (let i = 0; i < n; i++) c.push({kind: "mono", input: i});
+  for (let i = 0; i + 1 < n; i += 2) c.push({kind: "stereo", input: i});
+  if (J.available) for (let k = 0; k < ((S.io && S.io.jam_slots) || 8); k++) c.push({kind: "jam", input: k});
+  c.push({kind: "none"});
+  return c;
+}
+function outputChoices() {
+  const n = (S.io && S.io.outputs) || 2, c = [{kind: "master"}];
+  for (let i = 0; i + 1 < n; i += 2) c.push({kind: "stereo", output: i});
+  for (let i = 0; i < n; i++) c.push({kind: "mono", output: i});
+  return c;
+}
+const same = (a, b) => a.kind === b.kind && (a.input ?? a.output ?? null) === (b.input ?? b.output ?? null);
+// the jam came, went or changed who's where: the input lists and names follow
+function jamChanged() { if (S && !pending && !document.querySelector(".roombar select:focus")) render(); }
 
 function roomBar(R) {
-  const inputs = [["mono", 0], ["mono", 1], ["mono", 2], ["mono", 3], ["stereo", 0], ["stereo", 2], ["none", null]];
-  const sel = el("select", {onchange: e => { const [k, n] = inputs[e.target.value]; send({type: "room", room: R.id, input: n === null ? {kind: k} : {kind: k, input: n}}); }},
-    inputs.map(([k, n], i) => el("option", {value: i, selected: R.input.kind === k && (R.input.input ?? null) === n}, n === null ? "No input" : inputName({kind: k, input: n}))));
+  const ins = inputChoices(), outs = outputChoices();
+  const sel = el("select", {title: "Where the room's sound comes from", onchange: e => send({type: "room", room: R.id, input: ins[e.target.value]})},
+    ins.map((c, i) => el("option", {value: i, selected: same(R.input, c)}, inputName(c))));
+  const osel = el("select", {title: "Where the room's sound goes: the master mix, or straight to outputs on your interface", onchange: e => send({type: "room", room: R.id, output: outs[e.target.value]})},
+    outs.map((c, i) => el("option", {value: i, selected: same(R.output || {kind: "master"}, c)}, outputName(c))));
   const boards = el("select", {onchange: e => { if (e.target.value) send({type: "load_board", room: R.id, name: e.target.value}); e.target.value = ""; }},
     el("option", {value: ""}, "Load board preset…"), S.library.boards.map(b => el("option", {value: b}, b)));
   const m = S.live && 0;
@@ -321,10 +370,12 @@ function roomBar(R) {
     el("span", {class: "small"}, "Level"),
     el("input", {type: "range", min: 0, max: 2, step: .01, value: R.level, oninput: e => send({type: "room", room: R.id, level: +e.target.value})}),
     el("span", {class: "meter", title: "Output"}, el("i", {id: "rout"})),
+    el("span", {class: "small"}, "To"), osel,
     el("button", {class: R.mute ? "on" : "", onclick: () => send({type: "room", room: R.id, mute: !R.mute})}, R.mute ? "Muted" : "Mute"),
     el("div", {class: "spacer"}),
     boards,
     el("button", {onclick: () => { const n = prompt("Save this board as", ""); if (n) send({type: "save_board", room: R.id, name: n}); }}, "Save board"),
+    el("button", {class: "mini", title: "Remove this room", onclick: () => { if (confirm(`Remove ${R.name}? Its board and loops go with it.`)) send({type: "remove_room", room: R.id}); }}, "Remove room"),
   );
 }
 
@@ -881,6 +932,37 @@ function mc6Box() {
       el("p", {class: "small", style: {margin: "6px 0 0"}}, "No one-click layout yet: its knobs and pads work with the Learn buttons. Playing the Drums room from its pads is planned.")));
 }
 $("#midiBtn").onclick = () => { midiOpen = true; openMidi(); };
+$("#masterOut").onchange = e => send({type: "master_out", value: +e.target.value});
+
+// ---------------------------------------------------------------- jam
+function openJam() {
+  const C = S.jam_cfg || {};
+  const server = el("input", {type: "text", value: C.server || "", placeholder: "home.williammaitland.net"});
+  const name = el("input", {type: "text", value: C.name || "", placeholder: "Studio"});
+  const code = el("input", {type: "password", placeholder: C.has_code ? "Saved (leave blank to keep it)" : "Session code", autocomplete: "off"});
+  const row = (label, input) => el("label", {class: "small", style: {display: "flex", flexDirection: "column", gap: "4px"}}, label, input);
+  const status = el("div", {class: "small", id: "jamStatus"});
+  const showStatus = () => {
+    if (!J.on) { status.textContent = J.available ? "Not in a jam." : "This build of the studio has no jam."; return; }
+    if (J.error) { status.textContent = J.error; return; }
+    if (J.connecting) { status.textContent = "Joining…"; return; }
+    const who = (J.players || []);
+    status.textContent = who.length ? `In the jam with ${who.join(", ")} (about ${J.delay_ms} ms). Pick them as a room's input, or add a Jam partner room.` : "In the jam. Waiting for others to join…";
+  };
+  showStatus();
+  jamStatusHook = showStatus;
+  sheet(el("h3", {}, "Jam"),
+    el("p", {class: "small"}, "The studio joins an Ouroboros Jam session. Each partner comes in on their own, so any room can take a partner as its input, with its own pedals and loops. Your master mix goes out to them."),
+    row("Server", server), row("Your name", name), row("Session code", code),
+    el("div", {style: {display: "flex", gap: "8px", marginTop: "8px"}},
+      el("button", {class: "primary", onclick: () => send({type: "jam_join", server: server.value.trim(), name: name.value.trim(), code: code.value})}, J.on ? "Rejoin" : "Join"),
+      J.on ? el("button", {onclick: () => send({type: "jam_leave"})}, "Leave") : null,
+      el("button", {onclick: () => send({type: "add_room", kind: "jam"})}, "Add a Jam partner room")),
+    status);
+}
+let jamStatusHook = null;
+$("#jamBtn").onclick = () => openJam();
+setInterval(() => { if (jamStatusHook && $("#sheet").classList.contains("open") && $("#jamStatus")) jamStatusHook(); }, 1000);
 let midiOpen = false;
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") midiOpen = false; });
 

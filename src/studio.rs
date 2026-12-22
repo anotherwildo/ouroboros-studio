@@ -2,7 +2,7 @@
 //! pedal and MIDI learn, the library of captures/IRs/plugins, and the TAE.
 //! Owns the `Remote` end of the audio engine; the web UI talks to this.
 
-use crate::board::{self, Cmd, ExprAssign, InputSel, Msg, Remote, Room, Slot, SwitchAssign};
+use crate::board::{self, Cmd, ExprAssign, InputSel, Msg, OutputSel, Remote, Room, Slot, SwitchAssign};
 use crate::builtin::{TunerReading, TunerTap};
 use crate::catalog::{self, Entry, Env};
 use crate::pedal::Reading;
@@ -16,7 +16,13 @@ use std::path::PathBuf;
 pub struct RoomState {
     pub id: u32,
     pub name: String,
+    /// What the room was made as ("guitar", "bass", "jam"…); its starting board and icon.
+    #[serde(default)]
+    pub kind: String,
     pub input: InputSel,
+    /// Where it goes: the master mix, or straight to interface outputs.
+    #[serde(default)]
+    pub output: OutputSel,
     pub level: f32,
     pub pan: f32,
     pub mute: bool,
@@ -28,6 +34,30 @@ pub struct RoomState {
     #[serde(default)]
     pub loops: crate::loops::LoopCfg,
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct JamCfg {
+    pub server: String,
+    pub name: String,
+    /// kept in the session file on this computer only; never sent to the page
+    #[serde(default)]
+    pub code: String,
+    /// rejoin when the studio starts
+    #[serde(default)]
+    pub on: bool,
+}
+
+/// Room types: what "Add room" offers, with their starting boards.
+pub const ROOM_KINDS: [(&str, &str); 8] = [
+    ("guitar", "Guitar"),
+    ("bass", "Bass"),
+    ("keys", "Keys"),
+    ("vocals", "Vocals"),
+    ("drums", "Drums"),
+    ("acoustic", "Acoustic"),
+    ("jam", "Jam partner"),
+    ("empty", "Empty room"),
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ExprTarget {
@@ -74,6 +104,12 @@ pub struct SwitchState {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub rooms: Vec<RoomState>,
+    /// The first of the two interface outputs the master goes to.
+    #[serde(default)]
+    pub master_out: usize,
+    /// The jam the studio joins (partners become room inputs).
+    #[serde(default)]
+    pub jam: JamCfg,
     /// The MIDI page's routes (MIDI Bridge processing).
     #[serde(default = "crate::midi::default_routes")]
     pub midi_routes: Vec<crate::midi::MidiRoute>,
@@ -140,6 +176,10 @@ pub struct Studio {
     pub version: u64,
     pub message: Option<String>,
     autosave: bool,
+    /// The interface's inputs and outputs (from the backend).
+    pub io: (usize, usize),
+    #[cfg(feature = "jam")]
+    jam: Option<ouroboros_jam::client::Client>,
 }
 
 fn key(room: u32, id: u32) -> String {
@@ -156,6 +196,8 @@ impl Studio {
             backend: "demo",
             s: Session {
                 rooms: vec![],
+                master_out: 0,
+                jam: JamCfg::default(),
                 midi_routes: crate::midi::default_routes(),
                 midi_outs: vec![],
                 expr: None,
@@ -182,6 +224,9 @@ impl Studio {
             version: 1,
             message: None,
             autosave,
+            io: (board::HW_INPUTS, board::OUTPUTS),
+            #[cfg(feature = "jam")]
+            jam: None,
         };
         let saved = st.home.join("session.json");
         let text = std::fs::read_to_string(&saved).ok();
@@ -204,38 +249,70 @@ impl Studio {
     }
 
     fn default_rooms(&mut self) {
-        let rooms = [("Guitar", InputSel::Mono(0)), ("Bass", InputSel::Mono(1)), ("Keys", InputSel::Stereo(2)), ("Vocals", InputSel::Mono(1)), ("Drums", InputSel::None)];
-        for (name, input) in rooms {
-            self.add_room(name, input);
+        for k in ["guitar", "bass", "keys", "vocals", "drums"] {
+            self.add_room_of(k, None);
         }
-        // the Drums room: BeatPad's drum machine, then a bus compressor and a room
-        let d = self.s.rooms[4].id;
-        for k in ["drums", "rack_comp", "starfield"] {
-            let _ = self.add_pedal(d, k, None, None);
+    }
+
+    /// Add a room of a type (see [`ROOM_KINDS`]) with its starting board.
+    /// A second room of the same type gets a number ("Guitar 2").
+    pub fn add_room_of(&mut self, kind: &str, name: Option<String>) -> u32 {
+        let kind = if ROOM_KINDS.iter().any(|(k, _)| *k == kind) { kind } else { "empty" };
+        let label = ROOM_KINDS.iter().find(|(k, _)| *k == kind).map(|(_, l)| *l).unwrap_or("Room");
+        let base = if kind == "empty" { "Room" } else { label };
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {
+            let mut n = base.to_string();
+            let mut k = 2;
+            while self.s.rooms.iter().any(|r| r.name == n) {
+                n = format!("{base} {k}");
+                k += 1;
+            }
+            n
+        });
+        // the first free jam partner for a jam room
+        let jam_slot = (0..board::JAM_SLOTS).find(|k| !self.s.rooms.iter().any(|r| r.input == InputSel::Jam(*k))).unwrap_or(0);
+        let input = match kind {
+            "guitar" | "acoustic" => InputSel::Mono(0),
+            "bass" | "vocals" => InputSel::Mono(1),
+            "keys" => InputSel::Stereo(2),
+            "jam" => InputSel::Jam(jam_slot),
+            _ => InputSel::None,
+        };
+        let id = self.add_room(&name, input);
+        if let Some(r) = self.s.rooms.iter_mut().find(|r| r.id == id) {
+            r.kind = kind.into();
         }
-        if let Some(sl) = self.s.rooms[4].slots.iter_mut().find(|s| s.kind == "drums") {
-            sl.params.insert("play".into(), 0.0);
+        let board: &[&str] = match kind {
+            "guitar" => &["tuner", "gate", "drive:green_drive", "mod:chorus", "rack83", "starfield"],
+            "bass" => &["tuner", "rack_comp"],
+            "acoustic" => &["tuner", "compressor", "starfield"],
+            "vocals" => &["vocal_booth"],
+            "drums" => &["drums", "rack_comp", "starfield"],
+            _ => &[],
+        };
+        for k in board {
+            let _ = self.add_pedal(id, k, None, None);
         }
-        if let Some(sl) = self.s.rooms[4].slots.iter_mut().find(|s| s.kind == "starfield") {
-            sl.params.insert("mix".into(), 15.0);
-            sl.params.insert("shimmer".into(), 0.0);
-            sl.params.insert("decay".into(), 1.2);
+        if let Some(r) = self.s.rooms.iter_mut().find(|r| r.id == id) {
+            for sl in r.slots.iter_mut() {
+                match sl.kind.as_str() {
+                    "tuner" => sl.on = false,
+                    "drums" => {
+                        sl.params.insert("play".into(), 0.0);
+                    }
+                    "starfield" if kind == "drums" => {
+                        sl.params.insert("mix".into(), 15.0);
+                        sl.params.insert("shimmer".into(), 0.0);
+                        sl.params.insert("decay".into(), 1.2);
+                    }
+                    _ => {}
+                }
+            }
         }
-        self.resend_room(d);
-        // the Vocals room: Ouroboros Vocal Booth, the same engine as its own app and
-        // plugin (it brings its own space, so the room's stays off)
-        let v = self.s.rooms[3].id;
-        let _ = self.add_pedal(v, "vocal_booth", None, None);
-        self.resend_room(v);
-        // a starter guitar board
-        let g = self.s.rooms[0].id;
-        for k in ["tuner", "gate", "drive:green_drive", "mod:chorus", "rack83", "starfield"] {
-            let _ = self.add_pedal(g, k, None, None);
+        if !board.is_empty() {
+            self.resend_room(id);
         }
-        if let Some(t) = self.s.rooms[0].slots.iter_mut().find(|s| s.kind == "tuner") {
-            t.on = false;
-        }
-        self.resend_room(g);
+        id
     }
 
     fn env(&self) -> Env<'_> {
@@ -326,6 +403,7 @@ impl Studio {
         self.router.lock().set_routes(&self.s.midi_routes);
         self.remote.send(Cmd::Tempo(self.s.tempo));
         self.remote.send(Cmd::Master(self.s.master));
+        self.remote.send(Cmd::MasterOut(self.s.master_out));
         // an older session: its one pedal becomes the first
         if let Some(e) = self.s.expr.take() {
             if self.s.pedals.is_empty() {
@@ -338,11 +416,17 @@ impl Studio {
         self.s.pedals.truncate(board::PEDALS);
         self.send_pedals();
         self.send_clock();
+        // back into the jam the studio was in
+        if self.s.jam.on && self.autosave {
+            if let Err(e) = self.jam_join() {
+                self.message = Some(format!("Couldn't rejoin the jam: {e}"));
+            }
+        }
     }
 
     fn send_room_cfg(&mut self, room: u32) {
         if let Some(r) = self.s.rooms.iter().find(|r| r.id == room) {
-            let c = Cmd::RoomCfg { room, input: r.input, level: r.level, pan: r.pan, mute: r.mute };
+            let c = Cmd::RoomCfg { room, input: r.input, output: r.output, level: r.level, pan: r.pan, mute: r.mute };
             self.remote.send(c);
         }
     }
@@ -420,6 +504,55 @@ impl Studio {
         }
     }
 
+    /// Join the session's jam: every partner becomes a possible room input,
+    /// and the master mix goes out to them.
+    #[cfg(feature = "jam")]
+    pub fn jam_join(&mut self) -> Result<(), String> {
+        let j = self.s.jam.clone();
+        if j.server.trim().is_empty() {
+            return Err("Enter the jam server's address".into());
+        }
+        if self.sr as u32 != ouroboros_jam::RATE {
+            return Err(format!("Jam needs the audio at 48 kHz (the studio runs at {} Hz)", self.sr as u32));
+        }
+        self.jam_leave();
+        let name = if j.name.trim().is_empty() { "Studio".to_string() } else { j.name.clone() };
+        let (client, ends) = ouroboros_jam::client::join_separate(&j.server, &j.code, &name);
+        self.remote.send(Cmd::Jam(Some(Box::new(crate::jamio::Ends(ends)))));
+        self.jam = Some(client);
+        self.s.jam.on = true;
+        Ok(())
+    }
+
+    #[cfg(not(feature = "jam"))]
+    pub fn jam_join(&mut self) -> Result<(), String> {
+        Err("This build of the studio has no jam".into())
+    }
+
+    fn jam_leave(&mut self) {
+        #[cfg(feature = "jam")]
+        if let Some(c) = self.jam.take() {
+            c.leave();
+        }
+        self.remote.send(Cmd::Jam(None));
+    }
+
+    /// The jam for the page: who's in, and which partner is in which slot.
+    pub fn jam_json(&self) -> Value {
+        #[cfg(feature = "jam")]
+        if let Some(c) = &self.jam {
+            let st = c.status.lock().clone();
+            let name_of = |id: u8| st.players.iter().find(|p| p.id == id).map(|p| p.name.clone());
+            let slots: Vec<Value> = st.partner_slots.iter().map(|&id| if id == 0 { Value::Null } else { json!(name_of(id).unwrap_or_else(|| format!("Player {id}"))) }).collect();
+            return json!({
+                "available": true, "on": true, "connecting": st.connecting, "connected": st.connected,
+                "error": st.error, "players": st.players.iter().filter(|p| p.id != st.my_id).map(|p| p.name.clone()).collect::<Vec<_>>(),
+                "slots": slots, "delay_ms": st.delay_ms(self.max_block as u32).round(),
+            });
+        }
+        json!({"available": cfg!(feature = "jam"), "on": false})
+    }
+
     fn room_name(&self, id: u32) -> String {
         self.s.rooms.iter().find(|r| r.id == id).map(|r| r.name.clone()).unwrap_or_default()
     }
@@ -493,7 +626,7 @@ impl Studio {
         let loops = crate::loops::LoopCfg::default();
         let mut space = SlotState::new(self.id(), "space", None);
         space.on = false;
-        self.s.rooms.push(RoomState { id, name: name.into(), input, level: 1.0, pan: 0.0, mute: false, slots: vec![], space: Some(space), loops: loops.clone() });
+        self.s.rooms.push(RoomState { id, name: name.into(), kind: String::new(), input, output: OutputSel::Master, level: 1.0, pan: 0.0, mute: false, slots: vec![], space: Some(space), loops: loops.clone() });
         self.remote.send(Cmd::AddRoom(Room::new(id, input, self.sr, self.max_block)));
         self.resend_space(id);
         self.start_loops(id, &loops);
@@ -817,8 +950,35 @@ impl Studio {
                 }
             }
             "add_room" => {
-                let name = s("name").unwrap_or_else(|| "New room".into());
-                self.add_room(&name, InputSel::Mono(0));
+                let kind = s("kind").unwrap_or_else(|| "empty".into());
+                let id = self.add_room_of(&kind, s("name"));
+                self.send_room_cfg(id);
+                self.changed();
+            }
+            "master_out" => {
+                let ch = (f("value").unwrap_or(0.0) as usize).min(board::OUTPUTS - 2);
+                self.s.master_out = ch;
+                self.remote.send(Cmd::MasterOut(ch));
+                self.changed();
+            }
+            "jam_join" => {
+                if let Some(v) = s("server") {
+                    self.s.jam.server = v;
+                }
+                if let Some(v) = s("name") {
+                    self.s.jam.name = v;
+                }
+                // a blank code box keeps the saved code
+                if let Some(v) = s("code").filter(|c| !c.is_empty()) {
+                    self.s.jam.code = v;
+                }
+                self.jam_join()?;
+                self.changed();
+            }
+            "jam_leave" => {
+                self.s.jam.on = false;
+                self.jam_leave();
+                self.changed();
             }
             "remove_room" => {
                 self.s.rooms.retain(|r| r.id != room);
@@ -846,6 +1006,11 @@ impl Studio {
                 if let Some(v) = a.get("input") {
                     if let Ok(i) = serde_json::from_value::<InputSel>(v.clone()) {
                         r.input = i;
+                    }
+                }
+                if let Some(v) = a.get("output") {
+                    if let Ok(o) = serde_json::from_value::<OutputSel>(v.clone()) {
+                        r.output = o;
                     }
                 }
                 self.send_room_cfg(room);
@@ -1214,7 +1379,7 @@ impl Studio {
                     let values: Vec<f32> = (0..s.specs.len()).map(|i| s.value(i)).collect();
                     json!({"id": s.id, "kind": s.kind, "name": s.name, "file": s.file, "on": s.on, "specs": s.specs, "values": values, "note": s.note})
                 });
-                json!({"id": r.id, "name": r.name, "input": r.input, "level": r.level, "pan": r.pan, "mute": r.mute, "slots": slots, "space": space, "loops": loops})
+                json!({"id": r.id, "name": r.name, "kind": r.kind, "input": r.input, "output": r.output, "level": r.level, "pan": r.pan, "mute": r.mute, "slots": slots, "space": space, "loops": loops})
             })
             .collect();
         let catalog: Vec<Entry> = catalog::entries();
@@ -1252,12 +1417,16 @@ impl Studio {
             },
             "message": self.message,
             "tae": self.tae_json(),
+            "io": {"inputs": self.io.0, "outputs": self.io.1, "jam_slots": board::JAM_SLOTS},
+            "room_kinds": ROOM_KINDS.iter().map(|(k, l)| json!({"kind": k, "label": l})).collect::<Vec<_>>(),
+            "master_out": self.s.master_out,
+            "jam_cfg": {"server": self.s.jam.server, "name": self.s.jam.name, "has_code": !self.s.jam.code.is_empty()},
         })
     }
 
     pub fn live_json(&self) -> Value {
         let loops: BTreeMap<String, Value> = self.loops.iter().map(|(id, l)| (id.to_string(), l.json())).collect();
-        json!({"live": self.live, "loops": loops})
+        json!({"live": self.live, "loops": loops, "jam": self.jam_json()})
     }
 }
 
@@ -1269,6 +1438,40 @@ mod tests {
     fn studio(home: &std::path::Path) -> Studio {
         let (_engine, remote) = board::Engine::new(48000.0, 256);
         Studio::new(48000.0, 256, home.to_path_buf(), remote, false)
+    }
+
+    #[test]
+    fn rooms_by_type_none_or_many() {
+        let home = std::env::temp_dir().join(format!("studio-kinds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mut st = studio(&home);
+        // every room can go, down to none
+        for id in st.s.rooms.iter().map(|r| r.id).collect::<Vec<_>>() {
+            st.action(&json!({"type": "remove_room", "room": id})).unwrap();
+        }
+        assert!(st.s.rooms.is_empty());
+        for _ in 0..3 {
+            st.action(&json!({"type": "add_room", "kind": "bass"})).unwrap();
+        }
+        st.action(&json!({"type": "add_room", "kind": "jam"})).unwrap();
+        st.action(&json!({"type": "add_room", "kind": "jam"})).unwrap();
+        let names: Vec<&str> = st.s.rooms.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Bass", "Bass 2", "Bass 3", "Jam partner", "Jam partner 2"]);
+        assert!(st.s.rooms[0].slots.iter().any(|s| s.kind == "rack_comp"));
+        // each jam room takes the next partner
+        assert_eq!(st.s.rooms[3].input, InputSel::Jam(0));
+        assert_eq!(st.s.rooms[4].input, InputSel::Jam(1));
+        // any input channel, straight out to any output pair, the master to another pair
+        let b = st.s.rooms[1].id;
+        st.action(&json!({"type": "room", "room": b, "input": {"kind": "mono", "input": 11}, "output": {"kind": "stereo", "output": 6}})).unwrap();
+        st.action(&json!({"type": "master_out", "value": 2})).unwrap();
+        assert_eq!(st.s.rooms[1].input, InputSel::Mono(11));
+        assert_eq!(st.s.rooms[1].output, OutputSel::Stereo(6));
+        assert_eq!(st.s.master_out, 2);
+        let v = st.state_json();
+        assert_eq!(v["io"]["inputs"], 16);
+        assert!(v["jam_cfg"].get("code").is_none(), "the jam code never goes to the page");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

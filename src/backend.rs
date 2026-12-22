@@ -1,8 +1,9 @@
 //! Where the audio comes from and goes to.
 //!
-//! - **JACK** (PipeWire's JACK, inside or outside the container): four inputs,
-//!   a stereo main out, four stereo insert sends/returns for outboard gear, and
-//!   a MIDI input for the expression pedal and footswitches.
+//! - **JACK** (PipeWire's JACK, inside or outside the container): 16 inputs and
+//!   16 outputs (the master on a pair of them, rooms straight out to others),
+//!   four stereo insert sends/returns for outboard gear, and a MIDI input for
+//!   the expression pedal and footswitches.
 //! - **Demo**: no audio device; a built-in player strums a guitar and a bass
 //!   into the Guitar and Bass rooms so you can try the board and see it move.
 
@@ -10,7 +11,8 @@ use crate::board::Engine;
 use crate::pedal::{Inserts, INSERTS};
 use ouroboros_pedals::clock as board_clock;
 
-pub const INPUTS: usize = 4;
+pub const INPUTS: usize = crate::board::HW_INPUTS;
+pub const OUTPUTS: usize = crate::board::OUTPUTS;
 /// The largest block the engine accepts (JACK's period can change while running).
 pub const MAX_BLOCK: usize = 8192;
 
@@ -25,8 +27,10 @@ pub mod jack_io {
     pub struct Io {
         engine: Engine,
         inputs: Vec<Port<AudioIn>>,
-        out_l: Port<AudioOut>,
-        out_r: Port<AudioOut>,
+        outs: Vec<Port<AudioOut>>,
+        /// the master mix, before it goes to its pair of outputs
+        ml: Vec<f32>,
+        mr: Vec<f32>,
         sends: Vec<[Port<AudioOut>; 2]>,
         rets: Vec<[Port<AudioIn>; 2]>,
         midi: Port<MidiIn>,
@@ -54,7 +58,7 @@ pub mod jack_io {
                     self.inserts.ret[k][c][..n].copy_from_slice(self.rets[k][c].as_slice(ps));
                 }
             }
-            let ins: [&[f32]; INPUTS] = [self.inputs[0].as_slice(ps), self.inputs[1].as_slice(ps), self.inputs[2].as_slice(ps), self.inputs[3].as_slice(ps)];
+            let ins: [&[f32]; INPUTS] = std::array::from_fn(|i| self.inputs[i].as_slice(ps));
             // MIDI through the MIDI page's routes: to the studio, or out to synths
             self.routed.clear();
             self.routed_out.clear();
@@ -106,8 +110,23 @@ pub mod jack_io {
             }
             let midi = self.routed.iter().map(|(m, n)| &m[..*n as usize]);
             let ip: *mut Inserts = &mut *self.inserts;
-            let (ol, or) = (self.out_l.as_mut_slice(ps), self.out_r.as_mut_slice(ps));
-            self.engine.process(&ins, ol, or, midi, ip);
+            self.engine.process(&ins, &mut self.ml[..n], &mut self.mr[..n], midi, ip);
+            // every output: the rooms sent straight there, plus the master on its pair
+            let mo = self.engine.master_out();
+            for (ch, port) in self.outs.iter_mut().enumerate() {
+                let o = port.as_mut_slice(ps);
+                let d = self.engine.direct(ch);
+                if d.len() >= n {
+                    o[..n].copy_from_slice(&d[..n]);
+                } else {
+                    o[..n].fill(0.0);
+                }
+                if ch == mo {
+                    o[..n].iter_mut().zip(&self.ml[..n]).for_each(|(a, b)| *a += b);
+                } else if ch == mo + 1 {
+                    o[..n].iter_mut().zip(&self.mr[..n]).for_each(|(a, b)| *a += b);
+                }
+            }
             // what goes out of each MIDI output, in time order: routed messages and the clock
             let last_frame = n.saturating_sub(1) as u32;
             {
@@ -149,6 +168,8 @@ pub mod jack_io {
 
     pub struct Running {
         pub client: jack::AsyncClient<(), Io>,
+        /// the interface's inputs and outputs (physical ports)
+        pub io: (usize, usize),
     }
 
     /// Open the JACK client. Returns the sample rate so the engine can be built first.
@@ -166,8 +187,10 @@ pub mod jack_io {
         for i in 1..=INPUTS {
             inputs.push(reg_in(&client, &format!("in_{i}"))?);
         }
-        let out_l = reg_out(&client, "out_L")?;
-        let out_r = reg_out(&client, "out_R")?;
+        let mut outs = vec![];
+        for i in 1..=OUTPUTS {
+            outs.push(reg_out(&client, &format!("out_{i}"))?);
+        }
         let mut sends = vec![];
         let mut rets = vec![];
         for k in 1..=INSERTS {
@@ -180,26 +203,25 @@ pub mod jack_io {
             midi_outs.push(client.register_port(&format!("midi_out_{n}"), MidiOut::default()).map_err(|e| e.to_string())?);
         }
         let me = client.name().to_string();
-        let io = Io { engine, inputs, out_l, out_r, sends, rets, midi, midi_outs, router, routed: Vec::with_capacity(512), routed_out: Vec::with_capacity(512), clock_outs: [false; OUTS], clock_was: [false; OUTS], inserts: Box::new(Inserts::new(MAX_BLOCK)) };
+        let io = Io { engine, inputs, outs, ml: vec![0.0; MAX_BLOCK], mr: vec![0.0; MAX_BLOCK], sends, rets, midi, midi_outs, router, routed: Vec::with_capacity(512), routed_out: Vec::with_capacity(512), clock_outs: [false; OUTS], clock_was: [false; OUTS], inserts: Box::new(Inserts::new(MAX_BLOCK)) };
         let active = client.activate_async((), io).map_err(|e| e.to_string())?;
+        let c = active.as_client();
+        let capture = c.ports(None, Some("audio"), PortFlags::IS_OUTPUT | PortFlags::IS_PHYSICAL);
+        let playback = c.ports(None, Some("audio"), PortFlags::IS_INPUT | PortFlags::IS_PHYSICAL);
+        let hw = (capture.len().clamp(2, INPUTS), playback.len().clamp(2, OUTPUTS));
         if autoconnect {
-            let c = active.as_client();
-            let capture = c.ports(None, Some("audio"), PortFlags::IS_OUTPUT | PortFlags::IS_PHYSICAL);
+            // every interface channel to the studio's channel of the same number
             for (i, p) in capture.iter().take(INPUTS).enumerate() {
                 let _ = c.connect_ports_by_name(p, &format!("{me}:in_{}", i + 1));
             }
-            let playback = c.ports(None, Some("audio"), PortFlags::IS_INPUT | PortFlags::IS_PHYSICAL);
-            if let Some(p) = playback.first() {
-                let _ = c.connect_ports_by_name(&format!("{me}:out_L"), p);
-            }
-            if let Some(p) = playback.get(1) {
-                let _ = c.connect_ports_by_name(&format!("{me}:out_R"), p);
+            for (i, p) in playback.iter().take(OUTPUTS).enumerate() {
+                let _ = c.connect_ports_by_name(&format!("{me}:out_{}", i + 1), p);
             }
             for p in c.ports(None, Some("midi"), PortFlags::IS_OUTPUT | PortFlags::IS_PHYSICAL) {
                 let _ = c.connect_ports_by_name(&p, &format!("{me}:midi_in"));
             }
         }
-        Ok(Running { client: active })
+        Ok(Running { client: active, io: hw })
     }
 }
 
@@ -212,7 +234,7 @@ pub fn start_demo(mut engine: Engine, sr: f32) -> std::thread::JoinHandle<()> {
             let block = 256;
             let mut gtr = Pluck::new(sr);
             let mut bass = Pluck::new(sr);
-            let mut ins = [vec![0.0f32; block], vec![0.0f32; block], vec![0.0f32; block], vec![0.0f32; block]];
+            let mut ins: Vec<Vec<f32>> = (0..INPUTS).map(|_| vec![0.0f32; block]).collect();
             let mut l = vec![0.0f32; block];
             let mut r = vec![0.0f32; block];
             let mut inserts = Box::new(Inserts::new(block));
@@ -242,7 +264,7 @@ pub fn start_demo(mut engine: Engine, sr: f32) -> std::thread::JoinHandle<()> {
                         inserts.ret[k][c].copy_from_slice(&s);
                     }
                 }
-                let refs: [&[f32]; INPUTS] = [&ins[0], &ins[1], &ins[2], &ins[3]];
+                let refs: [&[f32]; INPUTS] = std::array::from_fn(|i| ins[i].as_slice());
                 engine.process(&refs, &mut l, &mut r, std::iter::empty(), &mut *inserts);
                 t += block;
                 done += block as u64;
@@ -303,6 +325,8 @@ pub mod native {
         _midi: Vec<midir::MidiInputConnection<()>>,
         pub sr: f32,
         pub info: String,
+        /// the interface's inputs and outputs
+        pub io: (usize, usize),
     }
 
     /// The sample rate the default output runs at (build the engine with it).
@@ -454,11 +478,12 @@ pub mod native {
 
         let fmt = out_cfg.sample_format();
         let config: cpal::StreamConfig = out_cfg.into();
-        let mut ins = [vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK], vec![0.0f32; MAX_BLOCK]];
+        let mut ins: Vec<Vec<f32>> = (0..INPUTS).map(|_| vec![0.0f32; MAX_BLOCK]).collect();
+        let mut frame = [0.0f32; OUTPUTS];
         let mut l = vec![0.0f32; MAX_BLOCK];
         let mut r = vec![0.0f32; MAX_BLOCK];
         let mut msgs: Vec<[u8; 3]> = Vec::with_capacity(1024);
-        let render = move |frames: usize, write: &mut dyn FnMut(usize, f32, f32)| {
+        let render = move |frames: usize, write: &mut dyn FnMut(usize, &[f32])| {
             msgs.clear();
             while let Ok(m) = midi_rx.pop() {
                 msgs.push(m);
@@ -472,15 +497,22 @@ pub mod native {
                         ins[c][i] = in_rx.pop().unwrap_or(0.0);
                     }
                 }
-                let refs: [&[f32]; INPUTS] = [&ins[0][..n], &ins[1][..n], &ins[2][..n], &ins[3][..n]];
+                let refs: [&[f32]; INPUTS] = std::array::from_fn(|i| &ins[i][..n]);
                 let m: &[[u8; 3]] = if done == 0 { &msgs } else { &[] };
                 engine.process(&refs, &mut l[..n], &mut r[..n], m.iter().map(|x| &x[..]), std::ptr::null_mut());
                 for (off, st) in engine.clock_events() {
                     let due = now + std::time::Duration::from_secs_f64((done as f64 + *off as f64) / fsr);
                     let _ = clock_tx.push((due, *st));
                 }
+                let mo = engine.master_out();
                 for i in 0..n {
-                    write(done + i, l[i], r[i]);
+                    for (ch, v) in frame.iter_mut().enumerate() {
+                        let d = engine.direct(ch);
+                        *v = if d.len() > i { d[i] } else { 0.0 };
+                    }
+                    frame[mo] += l[i];
+                    frame[mo + 1] += r[i];
+                    write(done + i, &frame);
                 }
                 done += n;
             }
@@ -489,20 +521,16 @@ pub mod native {
             dev: &cpal::Device,
             config: &cpal::StreamConfig,
             ch: usize,
-            mut render: impl FnMut(usize, &mut dyn FnMut(usize, f32, f32)) + Send + 'static,
+            mut render: impl FnMut(usize, &mut dyn FnMut(usize, &[f32])) + Send + 'static,
         ) -> Result<cpal::Stream, cpal::BuildStreamError> {
             dev.build_output_stream(
                 config,
                 move |data: &mut [T], _: &_| {
                     let frames = data.len() / ch;
-                    render(frames, &mut |i, a, b| {
+                    render(frames, &mut |i, v| {
                         let f = &mut data[i * ch..(i + 1) * ch];
-                        f[0] = T::from_sample(a);
-                        if ch > 1 {
-                            f[1] = T::from_sample(b);
-                        }
-                        for x in f.iter_mut().skip(2) {
-                            *x = T::from_sample(0.0f32);
+                        for (c, x) in f.iter_mut().enumerate() {
+                            *x = T::from_sample(v.get(c).copied().unwrap_or(0.0));
                         }
                     });
                 },
@@ -529,6 +557,7 @@ pub mod native {
             in_ch,
             midi.len()
         );
-        Ok(Running { _input: input, _output: output, _midi: midi, sr: sr.0 as f32, info })
+        let io = (in_ch.clamp(2, INPUTS), out_ch.clamp(2, OUTPUTS));
+        Ok(Running { _input: input, _output: output, _midi: midi, sr: sr.0 as f32, info, io })
     }
 }

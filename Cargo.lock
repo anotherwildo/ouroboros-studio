@@ -227,6 +227,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "audiopus_sys"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62314a1546a2064e033665d658e88c620a62904be945f8147e6b16c3db9f8651"
+dependencies = [
+ "cmake",
+ "log",
+ "pkg-config",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -602,6 +613,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b76efc7832e7f5d7c01ab24ca5cd8041a47dd58e2f6054bfb53a815a2b4bf6f"
 dependencies = [
  "error-code",
+]
+
+[[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
 ]
 
 [[package]]
@@ -2314,6 +2334,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "opus"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d3809943dff6fbad5f0484449ea26bdb9cb7d8efdf26ed50d3c7f227f69eb5c"
+dependencies = [
+ "audiopus_sys",
+]
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2326,12 +2355,22 @@ dependencies = [
 [[package]]
 name = "ouroboros-engine"
 version = "0.2.0"
-source = "git+https://github.com/anotherwildo/ouroboros?branch=main#feb75e6cfdbc89b09e3cf90b7dd53323038a5312"
+source = "git+https://github.com/anotherwildo/ouroboros?branch=main#015b2f7779240a722aee7c6273f0befd74903a9a"
 dependencies = [
  "beatpad-core",
  "hound",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "ouroboros-jam"
+version = "0.1.0"
+source = "git+https://github.com/anotherwildo/ouroboros?branch=main#015b2f7779240a722aee7c6273f0befd74903a9a"
+dependencies = [
+ "opus",
+ "parking_lot 0.12.5",
+ "rtrb 0.3.6",
 ]
 
 [[package]]
@@ -2363,7 +2402,7 @@ dependencies = [
 
 [[package]]
 name = "ouroboros-studio"
-version = "0.4.1"
+version = "0.5.0"
 dependencies = [
  "axum",
  "cpal",
@@ -2372,6 +2411,7 @@ dependencies = [
  "jack 0.13.5",
  "midi-bridge-core",
  "midir",
+ "ouroboros-jam",
  "ouroboros-pedals",
  "parking_lot 0.12.5",
  "rtrb 0.3.6",
