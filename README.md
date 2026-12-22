@@ -36,6 +36,30 @@ song timeline come next (see the Ouroboros Studio plan).
   patterns, BeatPad's kits (and kits you saved in BeatPad), level, and the room's
   pedals after it. The **Drums** pedal works in any room and in the plugin too.
 
+## Rooms and routing
+
+**+ Room** adds a room of any type: Guitar, Bass, Keys, Vocals, Drums, Acoustic,
+Jam partner or an empty room, each with a starting board. Have as many of each
+as you like ("Bass", "Bass 2"…), or none: **Remove room** takes any room away,
+down to an empty studio.
+
+Each room's **Input** can be any input on your interface (up to 16), any pair of
+them in stereo, or a jam partner. **To** sends the room into the master mix, or
+straight out to any output or pair of outputs (a headphone mix, an amp, a
+recorder), up to 16. **Master** in the top bar picks the pair of outputs the
+master mix goes to.
+
+## Jam partners as inputs
+
+**Jam** joins an [Ouroboros Jam](https://github.com/anotherwildo/ouroboros)
+session (your own server, say, or a friend's). Each partner comes in on their own,
+so a room can take one as its input, with its own pedals, loops and level, and
+your master mix goes out to them. **Add a Jam partner room** gives each partner
+a room. The session code stays on this computer: the page never shows it.
+
+The jam needs the studio at 48 kHz, and a jam server from Ouroboros 0.4.1 or later
+(older servers still work for the looper's jam, but send only the mix).
+
 ## Controller profiles
 
 The **MIDI** page sets up a controller for the studio in one click: it writes

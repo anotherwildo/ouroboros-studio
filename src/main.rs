@@ -71,6 +71,7 @@ async fn main() {
             std::process::exit(2);
         });
         eprintln!("{}", r.info);
+        st.io = r.io;
         _native = r;
         st
     } else {
@@ -92,7 +93,8 @@ async fn main() {
                 eprintln!("{e}");
                 std::process::exit(2);
             });
-            eprintln!("Audio: {sr} Hz, {block} frames");
+            eprintln!("Audio: {sr} Hz, {block} frames, {} inputs, {} outputs", _running.io.0, _running.io.1);
+            st.io = _running.io;
             st
         }
         #[cfg(not(feature = "jack"))]

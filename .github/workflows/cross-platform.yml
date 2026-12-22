@@ -31,16 +31,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev liblilv-dev libasound2-dev lv2-dev mda-lv2
+      - run: sudo apt-get update && sudo apt-get install -y libjack-jackd2-dev liblilv-dev libasound2-dev lv2-dev mda-lv2 libopus-dev
       - run: cargo test --release -p ouroboros-studio -p ouroboros-pedals
 
   studio-macos:
     runs-on: macos-latest
+    env:
+      # the Opus source bundled with audiopus_sys asks for an old CMake; CMake 4 needs this to accept it
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - run: command -v cmake || brew install cmake
       # CoreAudio and CoreMIDI; no JACK or LV2 on a Mac
-      - run: cargo build --release -p ouroboros-studio --no-default-features --features tae
+      - run: cargo build --release -p ouroboros-studio --no-default-features --features tae,jam
       - name: Starts and serves the UI
         run: |
           OUROBOROS_STUDIO_HOME=$RUNNER_TEMP/studio ./target/release/ouroboros-studio --demo --port 7878 & pid=$!

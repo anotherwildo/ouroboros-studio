@@ -8,6 +8,8 @@ pub use ouroboros_pedals::lv2host;
 pub mod backend;
 pub mod loops;
 pub mod mc6;
+#[cfg(feature = "jam")]
+pub mod jamio;
 pub mod midimix;
 pub mod midi;
 pub mod studio;

@@ -25,6 +25,14 @@ pub fn pedal_source(k: usize) -> usize {
     }
 }
 pub const MAX_ROOMS: usize = 16;
+/// Interface inputs a room can take (the backends open this many).
+pub const HW_INPUTS: usize = 16;
+/// Interface outputs (the master goes to a pair of them, rooms can go straight out).
+pub const OUTPUTS: usize = 16;
+/// Jam partners, each a stereo input.
+pub const JAM_SLOTS: usize = 8;
+/// The longest block the direct outputs hold (the backends' MAX_BLOCK).
+pub const DIRECT_LEN: usize = 8192;
 
 pub struct Slot {
     pub id: u32,
@@ -52,6 +60,28 @@ pub enum InputSel {
     Stereo(usize),
     /// No input (a drum room fed internally, later).
     None,
+    /// A jam partner (stereo), by slot.
+    Jam(usize),
+}
+
+/// Where a room's sound goes.
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "output", rename_all = "snake_case")]
+pub enum OutputSel {
+    /// Into the master mix (and the master's output pair).
+    #[default]
+    Master,
+    /// Straight to one interface output (left and right summed).
+    Mono(usize),
+    /// Straight to two interface outputs starting here.
+    Stereo(usize),
+}
+
+/// The jam, as the audio thread sees it: each partner's sound comes in, the
+/// studio's master mix goes out.
+pub trait JamIo: Send {
+    fn partner(&mut self, slot: usize, l: &mut [f32], r: &mut [f32]);
+    fn send(&mut self, l: &[f32], r: &[f32], sr: f32);
 }
 
 /// Something that runs after a room's pedals: Ouroboros Studio puts its loop
@@ -68,6 +98,7 @@ pub struct Room {
     space: Option<Box<Slot>>,
     stage: Option<Box<dyn RoomStage>>,
     input: InputSel,
+    output: OutputSel,
     level: Smooth,
     pan: f32,
     mute: bool,
@@ -92,6 +123,7 @@ impl Room {
             space: None,
             stage: None,
             input,
+            output: OutputSel::Master,
             level: Smooth::new(1.0, sr),
             pan: 0.0,
             mute: false,
@@ -164,7 +196,11 @@ pub struct SwitchAssign {
 pub enum Cmd {
     AddRoom(Box<Room>),
     RemoveRoom(u32),
-    RoomCfg { room: u32, input: InputSel, level: f32, pan: f32, mute: bool },
+    RoomCfg { room: u32, input: InputSel, output: OutputSel, level: f32, pan: f32, mute: bool },
+    /// The first of the two interface outputs the master goes to.
+    MasterOut(usize),
+    /// Join (Some) or leave (None) a jam.
+    Jam(Option<Box<dyn JamIo>>),
     Insert { room: u32, at: usize, slot: Box<Slot> },
     Remove { room: u32, id: u32 },
     /// Swap a slot's pedal for a new one (a different capture, IR or plugin), keeping its place.
@@ -220,6 +256,7 @@ pub enum Trash {
     Expr(Box<Vec<ExprAssign>>),
     Switches(Box<Vec<SwitchAssign>>),
     Stage(Box<dyn RoomStage>),
+    Jam(Box<dyn JamIo>),
 }
 
 /// The control thread's end of the engine.
@@ -260,9 +297,26 @@ pub struct Engine {
     master: Smooth,
     since_report: usize,
     peak_master: [f32; 2],
+    master_out: usize,
+    /// rooms sent straight to an output, per output
+    direct: Vec<Vec<f32>>,
+    jam: Option<Box<dyn JamIo>>,
+    /// each jam partner's sound this block (left, right per slot)
+    jam_in: Vec<Vec<f32>>,
 }
 
 impl Engine {
+    /// Output `ch` this block: the rooms sent straight there (add the master
+    /// on top for [`Engine::master_out`] and the one after it).
+    pub fn direct(&self, ch: usize) -> &[f32] {
+        self.direct.get(ch).map(|v| v.as_slice()).unwrap_or(&[])
+    }
+
+    /// The first of the two outputs the master goes to.
+    pub fn master_out(&self) -> usize {
+        self.master_out
+    }
+
     pub fn new(sr: f32, max_block: usize) -> (Self, Remote) {
         let (ctx, crx) = RingBuffer::new(1024);
         let (mtx, mrx) = RingBuffer::new(8192);
@@ -285,6 +339,10 @@ impl Engine {
             master: Smooth::new(1.0, sr),
             since_report: 0,
             peak_master: [0.0; 2],
+            master_out: 0,
+            direct: (0..OUTPUTS).map(|_| vec![0.0; DIRECT_LEN]).collect(),
+            jam: None,
+            jam_in: (0..JAM_SLOTS * 2).map(|_| vec![0.0; max_block]).collect(),
         };
         (e, Remote { tx: ctx, rx: mrx, trash: trx })
     }
@@ -308,9 +366,16 @@ impl Engine {
                     let _ = self.trash.push(Trash::Room(r));
                 }
             }
-            Cmd::RoomCfg { room, input, level, pan, mute } => {
+            Cmd::MasterOut(ch) => self.master_out = ch.min(OUTPUTS - 2),
+            Cmd::Jam(j) => {
+                if let Some(old) = std::mem::replace(&mut self.jam, j) {
+                    let _ = self.trash.push(Trash::Jam(old));
+                }
+            }
+            Cmd::RoomCfg { room, input, output, level, pan, mute } => {
                 if let Some(r) = self.room(room) {
                     r.input = input;
+                    r.output = output;
                     r.level.target = level;
                     r.pan = pan;
                     r.mute = mute;
@@ -520,6 +585,10 @@ impl Engine {
     /// raw bytes. A block longer than the engine's `max_block` is processed in pieces.
     pub fn process<'a>(&mut self, inputs: &[&[f32]], out_l: &mut [f32], out_r: &mut [f32], midi: impl Iterator<Item = &'a [u8]>, inserts: *mut Inserts) {
         let total = out_l.len().min(out_r.len());
+        for d in self.direct.iter_mut() {
+            let k = total.min(d.len());
+            d[..k].fill(0.0);
+        }
         self.clock.begin();
         if total <= self.max_block {
             return self.process_block(inputs, out_l, out_r, midi, inserts, 0);
@@ -528,11 +597,11 @@ impl Engine {
         let mut start = 0;
         while start < total {
             let n = (total - start).min(self.max_block);
-            let mut parts: [&[f32]; 8] = [&[]; 8];
-            for (k, x) in inputs.iter().take(8).enumerate() {
+            let mut parts: [&[f32]; HW_INPUTS] = [&[]; HW_INPUTS];
+            for (k, x) in inputs.iter().take(HW_INPUTS).enumerate() {
                 parts[k] = &x[start.min(x.len())..(start + n).min(x.len())];
             }
-            let ins = &parts[..inputs.len().min(8)];
+            let ins = &parts[..inputs.len().min(HW_INPUTS)];
             let (l, r) = (&mut out_l[start..start + n], &mut out_r[start..start + n]);
             match midi.take() {
                 Some(m) => self.process_block(ins, l, r, m, inserts, start as u32),
@@ -562,6 +631,14 @@ impl Engine {
                 io.send[k][1][..n].fill(0.0);
             }
         }
+        // each jam partner's sound for this block
+        if let Some(j) = self.jam.as_mut() {
+            for k in 0..JAM_SLOTS {
+                let (a, b) = self.jam_in.split_at_mut(2 * k + 1);
+                j.partner(k, &mut a[2 * k][..n], &mut b[0][..n]);
+            }
+        }
+        let off = off as usize;
         let ctx = Ctx { sr: self.sr, tempo: self.clock.tempo, beat: self.clock.beat, inserts };
         let fade_step = n as f32 / (0.006 * self.sr);
         for room in self.rooms.iter_mut() {
@@ -596,7 +673,11 @@ impl Engine {
                         br.fill(0.0);
                     }
                 },
-                InputSel::None => {
+                InputSel::Jam(k) if self.jam.is_some() && k < JAM_SLOTS => {
+                    bl.copy_from_slice(&self.jam_in[2 * k][..n]);
+                    br.copy_from_slice(&self.jam_in[2 * k + 1][..n]);
+                }
+                InputSel::None | InputSel::Jam(_) => {
                     bl.fill(0.0);
                     br.fill(0.0);
                 }
@@ -611,12 +692,29 @@ impl Engine {
             let pan = room.pan.clamp(-1.0, 1.0);
             let (pl, pr) = ((1.0 - pan).min(1.0), (1.0 + pan).min(1.0));
             let mut peak: f32 = 0.0;
+            // straight out: the outputs it goes to (they're cleared once per call)
+            let (dl, dr) = match room.output {
+                OutputSel::Master => (usize::MAX, usize::MAX),
+                OutputSel::Mono(c) => (c, c),
+                OutputSel::Stereo(c) => (c, c + 1),
+            };
+            let direct = off + n <= DIRECT_LEN && dl < OUTPUTS && dr < OUTPUTS;
             for i in 0..n {
                 let g = room.level.next() * if room.mute { 0.0 } else { 1.0 };
                 let (a, b) = (bl[i] * g * pl, br[i] * g * pr);
                 peak = peak.max(a.abs()).max(b.abs());
-                out_l[i] += a;
-                out_r[i] += b;
+                match room.output {
+                    OutputSel::Master => {
+                        out_l[i] += a;
+                        out_r[i] += b;
+                    }
+                    OutputSel::Mono(_) if direct => self.direct[dl][off + i] += (a + b) * 0.5,
+                    OutputSel::Stereo(_) if direct => {
+                        self.direct[dl][off + i] += a;
+                        self.direct[dr][off + i] += b;
+                    }
+                    _ => {}
+                }
             }
             room.peak_out = room.peak_out.max(peak);
         }
@@ -627,7 +725,11 @@ impl Engine {
             self.peak_master[0] = self.peak_master[0].max(out_l[i].abs());
             self.peak_master[1] = self.peak_master[1].max(out_r[i].abs());
         }
-        self.clock.advance(n, off);
+        // the master mix goes to the jam partners
+        if let Some(j) = self.jam.as_mut() {
+            j.send(&out_l[..n], &out_r[..n], self.sr);
+        }
+        self.clock.advance(n, off as u32);
         self.since_report += n;
         if self.since_report as f32 > self.sr / 30.0 {
             self.since_report = 0;
@@ -655,6 +757,43 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::builtin::{Overdrive, Volume};
+
+    struct FakeJam;
+    impl JamIo for FakeJam {
+        fn partner(&mut self, slot: usize, l: &mut [f32], r: &mut [f32]) {
+            l.fill(0.1 * (slot + 1) as f32);
+            r.fill(-0.1 * (slot + 1) as f32);
+        }
+        fn send(&mut self, _l: &[f32], _r: &[f32], _sr: f32) {}
+    }
+
+    #[test]
+    fn rooms_go_straight_out_and_take_jam_partners() {
+        let sr = 48000.0;
+        let (mut e, mut remote) = Engine::new(sr, 256);
+        remote.send(Cmd::AddRoom(Room::new(1, InputSel::Mono(0), sr, 256)));
+        remote.send(Cmd::AddRoom(Room::new(2, InputSel::Jam(2), sr, 256)));
+        remote.send(Cmd::RoomCfg { room: 1, input: InputSel::Mono(5), output: OutputSel::Stereo(4), level: 1.0, pan: 0.0, mute: false });
+        remote.send(Cmd::Jam(Some(Box::new(FakeJam))));
+        remote.send(Cmd::MasterOut(2));
+        let mut ins: Vec<Vec<f32>> = (0..HW_INPUTS).map(|_| vec![0.0; 256]).collect();
+        ins[5].fill(0.5);
+        let refs: Vec<&[f32]> = ins.iter().map(|v| v.as_slice()).collect();
+        let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+        for _ in 0..20 {
+            e.process(&refs, &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
+        }
+        // room 1: input 6, straight to outputs 5/6, not in the master
+        assert!((e.direct(4)[100] - 0.5).abs() < 1e-3 && (e.direct(5)[100] - 0.5).abs() < 1e-3);
+        // room 2: jam partner 3 in the master (which goes to outputs 3/4)
+        assert!((l[100] - 0.3).abs() < 1e-3 && (r[100] + 0.3).abs() < 1e-3, "{} {}", l[100], r[100]);
+        assert_eq!(e.master_out(), 2);
+        // a partner input with no jam is silent
+        remote.send(Cmd::Jam(None));
+        e.process(&refs, &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
+        e.process(&refs, &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
+        assert!(l[200].abs() < 1e-3);
+    }
 
     fn run(e: &mut Engine, x: &[f32]) -> Vec<f32> {
         let mut l = vec![0.0; x.len()];

@@ -3,7 +3,7 @@
 
 FROM rust:1-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      libjack-jackd2-dev liblilv-dev libasound2-dev pkg-config \
+      libjack-jackd2-dev liblilv-dev libasound2-dev libopus-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock README.md ./
@@ -21,7 +21,7 @@ RUN cargo build --release --locked -p ouroboros-studio && strip target/release/o
 FROM debian:bookworm-slim
 # pipewire-jack provides a libjack that talks to the host's PipeWire socket
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      pipewire-jack libpipewire-0.3-0 liblilv-0-0 libasound2 ca-certificates \
+      pipewire-jack libpipewire-0.3-0 liblilv-0-0 libasound2 libopus0 ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/ouroboros-studio /usr/local/bin/ouroboros-studio
 ENV LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu/pipewire-0.3/jack \

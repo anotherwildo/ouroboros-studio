@@ -1,6 +1,6 @@
 [package]
 name = "ouroboros-studio"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Ouroboros Studio: a looper-first studio engine with per-room pedalboards, controlled from a browser"
@@ -11,7 +11,9 @@ default-members = [".", "pedals"]
 resolver = "2"
 
 [features]
-default = ["jack", "lv2", "tae"]
+default = ["jack", "lv2", "tae", "jam"]
+# jam partners as room inputs (Ouroboros Jam; needs Opus)
+jam = ["dep:ouroboros-jam"]
 jack = ["dep:jack"]
 lv2 = ["ouroboros-pedals/lv2"]
 tae = ["ouroboros-pedals/tae", "dep:tae-core"]
@@ -27,6 +29,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 futures-util = "0.3"
 parking_lot = "0.12"
 jack = { version = "0.13", optional = true }
+ouroboros-jam = { git = "https://github.com/anotherwildo/ouroboros", branch = "main", optional = true }
 # CoreAudio/CoreMIDI on macOS (and ALSA on Linux with --backend native)
 cpal = "0.15"
 midir = "0.9"
