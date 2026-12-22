@@ -10,7 +10,7 @@ jobs:
   pedals:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
       - run: cargo test -p ouroboros-pedals --release
 
   ios:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -35,7 +35,7 @@ jobs:
       - run: cargo test --release -p ouroboros-studio -p ouroboros-pedals
 
   studio-macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     env:
       # the Opus source bundled with audiopus_sys asks for an old CMake; CMake 4 needs this to accept it
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
