@@ -2,7 +2,7 @@
 # Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
 # (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
-%global fallback_version 0.5.2
+%global fallback_version 0.6.0
 %global debug_package %{nil}
 
 Name:           ouroboros-studio
@@ -120,7 +120,8 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %license LICENSE
 
 %changelog
-* Wed Dec 23 2026 anotherwildo - 0.5.2-1
+* Wed Dec 23 2026 anotherwildo - 0.6.0-1
+- Big-box pedals: Chronos delay (10 machines), Aether reverb (10 machines) and Mercury modulation (12 machines), each with a display, two rows of knobs and three footswitches
 - Hardware studio look: rack faceplates, pedals with screws and real knobs, a wooden pedalboard, LED meters, a looper rack
 - Fix: empty loop tracks no longer squash their Rec buttons
 

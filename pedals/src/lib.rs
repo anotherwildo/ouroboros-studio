@@ -27,6 +27,7 @@ pub mod preset;
 pub mod rack;
 pub mod reverb;
 pub mod space;
+pub mod stations;
 pub mod vocal;
 
 /// The shared Ouroboros engine (the looper, effects, BeatPad's rhythm).
