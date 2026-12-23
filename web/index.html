@@ -274,6 +274,34 @@ header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font
   .board{border-width:7px}
   .loops{padding:12px 18px}
 }
+
+/* big-box pedals (Chronos, Aether, Mercury) */
+.pedal.big{width:500px;padding:16px 18px 14px;border-radius:12px}
+.pedal.big .maker{font-size:9px;letter-spacing:.2em;text-transform:uppercase;opacity:.6}
+.lcd{display:flex;align-items:center;gap:6px;margin:4px 0 12px;padding:6px;border-radius:6px;background:#050806;border:2px solid #000;box-shadow:inset 0 2px 8px #000,0 1px 0 #ffffff22}
+.lcdbtn{background:#1a1d1b;border-color:#000;color:#7dffae;padding:4px 8px;font-size:12px}
+.lcdtext{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;padding:2px 6px;border-radius:3px;
+  background:linear-gradient(180deg,#0b1a10,#071209);font-family:ui-monospace,"DejaVu Sans Mono",monospace;color:#7dffae;text-shadow:0 0 6px #4dff8f99}
+.lcdsel{all:unset;cursor:pointer;font-size:17px;font-weight:700;letter-spacing:.08em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lcdsel option{background:#0b1a10;color:#7dffae}
+.lcdsub{font-size:11px;letter-spacing:.06em;opacity:.8;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pedal.big .knobs.main{display:flex;justify-content:space-around;flex-wrap:wrap;gap:4px 6px;min-height:0;margin-bottom:6px}
+.pedal.big .knobs.main .knob svg{width:56px;height:56px}
+.pedal.big .knobs.more{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:4px;min-height:0;padding:8px 4px 4px;border-top:1px solid rgba(0,0,0,.35);box-shadow:0 -1px 0 rgba(255,255,255,.08)}
+.pedal.big .knobs.more .knob svg{width:38px;height:38px}
+.pedal.big .knob .lab{max-width:74px}
+.pedal.big .knob.unused{opacity:.3;pointer-events:none}
+.pedal.big .opts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:6px 0 2px;font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.pedal.big .opts label{display:flex;align-items:center;gap:6px}
+.pedal.big .opts select{font-size:11px;padding:2px 6px;background:rgba(0,0,0,.35);border-color:rgba(255,255,255,.2)}
+.foots{display:flex;justify-content:space-around;margin-top:10px;padding-top:10px;border-top:1px solid rgba(0,0,0,.35);box-shadow:0 -1px 0 rgba(255,255,255,.08)}
+.fsw{display:flex;flex-direction:column;align-items:center;gap:6px;min-width:80px}
+.fslab{font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.fssub{font-size:9px;opacity:.6;letter-spacing:.06em;margin-top:-4px}
+@media(max-width:640px){
+  .pedal.big{width:100%;max-width:500px;padding:14px 12px 12px}
+  .pedal.big .knobs.main .knob svg{width:48px;height:48px}
+}
 </style>
 </head>
 <body>
@@ -508,8 +536,74 @@ function roomBar(R) {
   );
 }
 
+// what a big-box pedal's machine calls its own knobs (Tweak, Tweez, Extra)
+function bigLabel(s, sp) {
+  const e = entry(s.kind);
+  if (!e.machines || !/^(tweak|tweez|extra)$/.test(sp.key)) return sp.label;
+  const m = e.machines[Math.round(s.values[0])] || {};
+  return m[sp.key] || "";
+}
+const FOOT = {hold: "Hold", freeze: "Freeze", fast: "Fast"};
+
+function bigPedal(R, s) {
+  const e = entry(s.kind);
+  const color = e.color || "#444";
+  const p = el("div", {class: "pedal big", style: {background: `linear-gradient(160deg, ${shade(color, 18)}, ${color} 40%, ${shade(color, -35)})`}, "data-id": s.id});
+  const sw = S.switches.find(x => x.room === R.id && x.slot === s.id);
+  p.append(el("div", {class: "top"},
+    el("span", {class: "grip", title: "Drag to reorder", onpointerdown: ev => startDrag(ev, R, s, p)}, "⠿"),
+    el("span", {class: "led" + (s.on ? " lit" : ""), id: `led-${s.id}`}),
+    el("span", {class: "name"}, s.name),
+    el("span", {class: "maker"}, e.category),
+    el("button", {class: "menu", title: "More", onclick: () => openPedal(R, s)}, "⋯")));
+  // the display: the machine (pick it here), and the knob you're turning
+  const mi = Math.round(s.values[0]), names = s.specs[0].options;
+  const go = d => send({type: "set", room: R.id, id: s.id, index: 0, value: (mi + d + names.length) % names.length});
+  const specs = s.specs.map((sp, i) => [sp, i]);
+  const knobs = specs.filter(([sp, i]) => i > 0 && sp.type === "knob");
+  const split = knobs.findIndex(([sp]) => sp.key === (s.kind === "mercury" ? "speed2" : "tweak"));
+  const main = knobs.slice(0, split), more = knobs.slice(split);
+  const [fsp, fi] = main[0];
+  p.append(el("div", {class: "lcd"},
+    el("button", {class: "lcdbtn", title: "Previous machine", onclick: () => go(-1)}, "◀"),
+    el("div", {class: "lcdtext"},
+      el("select", {class: "lcdsel", title: "Machine", onchange: ev => send({type: "set", room: R.id, id: s.id, index: 0, value: +ev.target.value})},
+        names.map((n, k) => el("option", {value: k, selected: k === mi}, `${String(k + 1).padStart(2, "0")} ${n.toUpperCase()}`))),
+      el("div", {class: "lcdsub", id: `lcdv-${s.id}`}, `${fsp.label} ${fmt(fsp, s.values[fi])}`)),
+    el("button", {class: "lcdbtn", title: "Next machine", onclick: () => go(1)}, "▶")));
+  const row = (list, cls) => {
+    const k = el("div", {class: "knobs " + cls});
+    for (const [sp, i] of list) {
+      const label = bigLabel(s, sp);
+      const kn = knob(R, s, {...sp, label: label || sp.label}, i);
+      if (!label) kn.classList.add("unused");
+      k.append(kn);
+    }
+    return k;
+  };
+  p.append(row(main, "main"), row(more, "more"));
+  // choices (sync, wave) as small selectors
+  const opts = el("div", {class: "opts"});
+  for (const [sp, i] of specs) if (i > 0 && sp.type === "choice")
+    opts.append(el("label", {}, sp.label, el("select", {onchange: ev => send({type: "set", room: R.id, id: s.id, index: i, value: +ev.target.value})},
+      sp.options.map((o, k) => el("option", {value: k, selected: Math.round(s.values[i]) === k}, o)))));
+  p.append(opts);
+  // three footswitches: on, tap, and hold / freeze / fast
+  const fs = (label, lit, title, onclick, sub) => el("div", {class: "fsw"},
+    el("span", {class: "led" + (lit ? " lit" : "")}),
+    el("button", {class: "stomp", title, onclick}),
+    el("span", {class: "fslab"}, label), sub ? el("span", {class: "fssub"}, sub) : null);
+  const hold = specs.find(([sp]) => FOOT[sp.key]);
+  p.append(el("div", {class: "foots"},
+    fs(s.on ? "On" : "Bypass", s.on, s.on ? "On (tap to bypass)" : "Bypassed (tap to turn on)", () => send({type: "toggle", room: R.id, id: s.id, on: !s.on}), sw ? `CC ${sw.cc}` : ""),
+    specs.some(([sp]) => sp.key === "sync") && fs("Tap", false, "Tap tempo (the studio's tempo; set Sync to follow it)", tapTempo, `${S.tempo ? Math.round(S.tempo) : ""} BPM`) || null,
+    hold ? fs(FOOT[hold[0].key], s.values[hold[1]] >= .5, hold[0].label, () => send({type: "set", room: R.id, id: s.id, index: hold[1], value: s.values[hold[1]] >= .5 ? 0 : 1})) : null));
+  return p;
+}
+
 function pedal(R, s, index) {
   const e = entry(s.kind);
+  if (e.machines) return bigPedal(R, s);
   const color = e.color || "#444";
   const p = el("div", {class: "pedal" + (isLight(color) ? " light" : ""), style: {background: `linear-gradient(160deg, ${color}, ${shade(color, -28)})`}, "data-id": s.id});
   const sw = S.switches.find(x => x.room === R.id && x.slot === s.id);
@@ -638,6 +732,7 @@ function knob(R, s, sp, i) {
       const nv = fromUnit(sp, nu);
       s.values[i] = nv;
       vEl.textContent = fmt(sp, nv);
+      { const lcd = document.getElementById(`lcdv-${s.id}`); if (lcd) lcd.textContent = `${sp.label} ${fmt(sp, nv)}`; }
       const na = a0 + 270 * nu;
       knobSvg.querySelectorAll("path")[1].setAttribute("d", arc(-135, Math.max(-134.9, na)));
       const ln = knobSvg.querySelector("line");
@@ -719,7 +814,7 @@ function live() {
     if (rd) {
       set(`gr-${s.id}`, rd.reduction_db / 20 * 100);
       const led = document.getElementById(`led-${s.id}`);
-      if (led && s.on && /wah|env_filter|mod:|volume|tremolo|drums/.test(s.kind)) led.style.opacity = .35 + .65 * rd.activity;
+      if (led && s.on && /wah|env_filter|mod:|mercury|volume|tremolo|drums/.test(s.kind)) led.style.opacity = .35 + .65 * rd.activity;
       if (s.kind === "outboard") {
         const e = document.getElementById(`ob-${s.id}`);
         if (e && rd.value !== null && rd.value !== undefined) {
@@ -1085,7 +1180,7 @@ function openPedal(R, s) {
     else if (sp.type === "switch") ctl = el("button", {class: v >= .5 ? "on" : "", onclick: e => { const nv = s.values[i] >= .5 ? 0 : 1; s.values[i] = nv; e.target.classList.toggle("on", nv >= .5); e.target.textContent = nv >= .5 ? "On" : "Off"; send({type: "set", room: R.id, id: s.id, index: i, value: nv}); }}, v >= .5 ? "On" : "Off");
     else ctl = el("input", {type: "range", min: 0, max: 1, step: .001, value: toUnit(sp, v), oninput: e => { const nv = fromUnit(sp, +e.target.value); valEl.textContent = fmt(sp, nv); send({type: "set", room: R.id, id: s.id, index: i, value: nv}); }});
     const ex = exprOn(R.id, s.id, sp.key);
-    return el("div", {class: "param"}, el("label", {}, el("span", {}, sp.label), valEl), ctl,
+    return el("div", {class: "param"}, el("label", {}, el("span", {}, bigLabel(s, sp) || sp.label), valEl), ctl,
       sp.type !== "switch" ? el("div", {style: {marginTop: "6px"}}, el("button", {class: "mini" + (ex ? " on" : ""), onclick: () => { toggleExpr(R.id, s.id, sp.key); closeSheet(); }}, ex ? "On expression ✓" : "Put on expression")) : null);
   }));
   sheet(
@@ -1242,10 +1337,12 @@ $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") midiOp
 // ---------------------------------------------------------------- tempo
 $("#tempo").onchange = e => send({type: "tempo", bpm: +e.target.value});
 let taps = [];
-$("#tap").onclick = () => {
+function tapTempo() {
+  if (S && S.clock && S.clock.follow) { toast("The tempo follows MIDI clock"); return; }
   const now = performance.now(); taps = taps.filter(t => now - t < 2500); taps.push(now);
   if (taps.length >= 2) { const d = (taps[taps.length - 1] - taps[0]) / (taps.length - 1); const bpm = Math.round(60000 / d); $("#tempo").value = bpm; send({type: "tempo", bpm}); }
-};
+}
+$("#tap").onclick = tapTempo;
 window.addEventListener("resize", () => S && showExpr((L.pedals && L.pedals[curPedal]) || 0));
 
 fetch("/api/state").then(r => r.json()).then(s => { S = s; room = S.rooms[0] && S.rooms[0].id; render(); }).catch(() => {});

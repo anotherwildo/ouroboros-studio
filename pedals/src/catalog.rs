@@ -24,10 +24,13 @@ pub struct Entry {
     /// The enclosure colour in the web UI.
     pub color: &'static str,
     pub blurb: &'static str,
+    /// Big-box pedals: their machines and what each machine's own knobs are called.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub machines: Vec<crate::stations::Machine>,
 }
 
 fn e(id: &str, name: &str, category: &'static str, needs: &'static str, color: &'static str, blurb: &'static str) -> Entry {
-    Entry { id: id.into(), name: name.into(), category, needs, color, blurb }
+    Entry { id: id.into(), name: name.into(), category, needs, color, blurb, machines: vec![] }
 }
 
 pub fn entries() -> Vec<Entry> {
@@ -44,10 +47,12 @@ pub fn entries() -> Vec<Entry> {
         e("wah", "Wah", "Filter", "", "#1b1b1b", "Expression wah: classic, British, wide and bass voicings"),
         e("env_filter", "Envelope filter", "Filter", "", "#d07a1f", "Your picking sweeps a resonant filter, up or down"),
         e("volume", "Volume", "Utility", "", "#444b55", "Expression volume / swells"),
+        Entry { machines: crate::stations::chronos_machines(), ..e("chronos", "Chronos", "Delay", "", "#173d5c", "Big-box delay: ten machines (digital, dual, analog, tape, reverse, swell…), tap and hold") },
         e("rack83", "Rack 83 delay", "Delay", "", "#2a2d33", "80s digital rack delay: L/R times, phase, modulation"),
         e("bucket_brigade", "Bucket Brigade", "Delay", "", "#6b6f2a", "Analog BBD delay: dark, gritty repeats"),
         e("starfield", "Starfield", "Reverb", "", "#14213d", "Shimmer reverb with a resonant filter over the tail"),
         e("event_horizon", "Event Horizon", "Reverb", "", "#0b0b0b", "Huge reverb: gravity, reverse swells, feedback, freeze"),
+        Entry { machines: crate::stations::aether_machines(), ..e("aether", "Aether", "Reverb", "", "#2b2550", "Big-box reverb: ten machines (room, hall, plate, spring, bloom, shimmer…), freeze") },
         e("room", "Room", "Reverb", "", "#2c4a52", "A real space around the sound: vocal booth, studio, live room, hall, church or plate"),
         e("room_ir", "Room IR", "Reverb", "ir", "#1f3a40", "Your own room impulse response (WAV); long IRs stay light"),
         e("amp", "Amp (NAM capture)", "Amp & cab", "nam", "#8b5a2b", "A Neural Amp Modeler capture of an amp or pedal"),
@@ -62,7 +67,7 @@ pub fn entries() -> Vec<Entry> {
         e("doubler", "Doubler", "Vocals", "", "#7d6bb0", "Two delayed, detuned voices spread left and right"),
     ];
     for m in drives::Model::ALL {
-        v.push(Entry { id: format!("drive:{}", m.id()), name: m.name().into(), category: "Drive", needs: "", color: m.color(), blurb: m.blurb() });
+        v.push(Entry { id: format!("drive:{}", m.id()), name: m.name().into(), category: "Drive", needs: "", color: m.color(), blurb: m.blurb(), machines: vec![] });
     }
     for k in PitchKind::ALL {
         let blurb = match k {
@@ -91,6 +96,7 @@ pub fn entries() -> Vec<Entry> {
         };
         v.push(e(&format!("mod:{}", k.id()), k.name(), "Modulation", "", "#2d6cdf", blurb));
     }
+    v.push(Entry { machines: crate::stations::mercury_machines(), ..e("mercury", "Mercury", "Modulation", "", "#7d2424", "Big-box modulation: twelve machines, a second speed with ramp, tap") });
     for k in FxKind::ALL {
         v.push(e(&format!("fx:{k:?}"), &format!("{} (Ouroboros)", k.name()), "Ouroboros FX", "", "#5b3a8b", "One of Ouroboros's 18 effects"));
     }
@@ -149,6 +155,9 @@ pub fn build_with(kind: &str, file: Option<&str>, params: &std::collections::BTr
         "wah" => plain(Box::new(Wah::new(sr)), Wah::specs(), "Wah"),
         "env_filter" => plain(Box::new(EnvFilter::new(sr)), EnvFilter::specs(), "Envelope filter"),
         "volume" => plain(Box::new(Volume::new(sr)), Volume::specs(), "Volume"),
+        "chronos" => plain(Box::new(crate::stations::Chronos::new(sr)), crate::stations::Chronos::specs(), "Chronos"),
+        "aether" => plain(Box::new(crate::stations::Aether::new(sr)), crate::stations::Aether::specs(), "Aether"),
+        "mercury" => plain(Box::new(crate::stations::Mercury::new(sr)), crate::stations::Mercury::specs(), "Mercury"),
         "rack83" => plain(Box::new(Delay::new(sr, delay::Flavor::Rack)), Delay::specs(delay::Flavor::Rack), "Rack 83 delay"),
         "bucket_brigade" => plain(Box::new(Delay::new(sr, delay::Flavor::Bucket)), Delay::specs(delay::Flavor::Bucket), "Bucket Brigade"),
         "starfield" => plain(Box::new(Reverb::new(sr, reverb::Flavor::Starfield)), Reverb::specs(reverb::Flavor::Starfield), "Starfield"),

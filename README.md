@@ -200,9 +200,9 @@ workflow builds the macOS version and attaches it to each `v*` release.
 | Drive | Overdrive, fuzz, and ten circuits: Triangle Sustainer (Big Muff), Fuzz Station (BOSS FZ, with octave), Orange Box (DS-1), Rodent (RAT, with clipping-diode choice), Green Drive (Tube Screamer), Dawn Bloom (Morning Glory), Delta Drive (Riverside), MOSFET Distortion (Mostortion), Natural Drive (ODR-1), Gilded Drive (Klon) |
 | Filter | Parametric EQ, wah (classic, British, wide, bass voicings), envelope filter |
 | Pitch | Pitch shifter, pitch bend (whammy), harmonizer (two in-key voices), octaver, detune/doubler |
-| Modulation | Chorus, dimension chorus, flanger, through-zero flanger, phaser (4–12 stages), uni-vibe, vibrato, tremolo, harmonic tremolo, rotary speaker, auto-pan, ring modulator; all tempo-syncable with six wave shapes |
-| Delay | Rack 83 (SDE-3000 style), Bucket Brigade (Brigadier style) |
-| Reverb | Starfield (NightSky style: shimmer, resonant filter, freeze), Event Horizon (Blackhole style: gravity, reverse swell, feedback, freeze), Room (vocal booth, studio, live room, hall, church, plate), Room IR (your own room impulse response) |
+| Modulation | **Mercury** (big box, Mobius / MD-500 style: twelve machines, a second speed you ramp to from its Fast footswitch, tap), chorus, dimension chorus, flanger, through-zero flanger, phaser (4–12 stages), uni-vibe, vibrato, tremolo, harmonic tremolo, rotary speaker, auto-pan, ring modulator; all tempo-syncable with six wave shapes |
+| Delay | **Chronos** (big box, TimeLine / DD-500 style: digital, dual, ping-pong, analog, tape, lo-fi, reverse, swell, pattern and filter machines; tap and hold footswitches), Rack 83 (SDE-3000 style), Bucket Brigade (Brigadier style) |
+| Reverb | **Aether** (big box, BigSky / RV-500 style: room, hall, plate, spring, bloom, cloud, shimmer, swell, reverse and lo-fi machines; freeze footswitch), Starfield (NightSky style: shimmer, resonant filter, freeze), Event Horizon (Blackhole style: gravity, reverse swell, feedback, freeze), Room (vocal booth, studio, live room, hall, church, plate), Room IR (your own room impulse response) |
 | Rack | Rack compressor (FET, opto, VCA bus, vari-mu, multiband), dimension rack (four buttons) |
 | Amp & cab | NAM captures (.nam) and cabinet IRs (.wav); upload them from the browser |
 | Real gear | The Tube Amp Expander (TAE Control's controls, via `tae-core`), and **outboard inserts** through your interface |
@@ -211,6 +211,10 @@ workflow builds the macOS version and attaches it to each `v*` release.
 | Vocals | **Vocal Booth** (the whole chain in one: strip, de-esser, Tune, opto compressor, doubler and a space, with six starting points), vocal strip (low cut, mud, presence, air), de-esser, Tune (pitch correction to a key and scale, retune speed from natural to robotic), doubler |
 
 Names are original; the circuit each one follows is in its description.
+
+### Big-box pedals
+
+Chronos, Aether and Mercury are big pedals like the multi-machine boxes: a display where you pick the machine (◀ ▶ or tap the name), a top row of main knobs, a second row of fine-tuning knobs, and three footswitches (on, tap tempo, and hold, freeze or fast). Each machine has two or three knobs of its own (Tweak and Tweez); their names change with the machine. Every machine is ready in memory, so switching machines is instant.
 
 ### MIDI routes
 
