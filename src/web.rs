@@ -38,6 +38,8 @@ pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()>
         .route("/api/action", post(action))
         .route("/api/upload", post(upload).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route("/api/sound_preview", get(sound_preview))
+        .route("/api/song.mid", get(song_mid))
+        .route("/api/mid_import", post(mid_import).layer(axum::extract::DefaultBodyLimit::max(16 << 20)))
         .route("/api/wave", get(wave))
         .route("/api/wave.wav", get(wave_wav))
         .route("/api/wave_import", post(wave_import).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
@@ -73,6 +75,32 @@ struct Up {
 
 fn clean(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric() || " -_.#".contains(*c)).collect::<String>().trim().trim_matches('.').to_string()
+}
+
+/// The song as a standard MIDI file.
+async fn song_mid(State(s): State<Shared>) -> impl IntoResponse {
+    let st = s.lock();
+    let name: String = st.s.song.name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).collect();
+    let name = if name.trim().is_empty() { "Song".to_string() } else { name.trim().to_string() };
+    (
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "audio/midi".to_string()), (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.mid\""))],
+        st.song_midi(),
+    )
+}
+
+#[derive(Deserialize)]
+struct MidQ {
+    name: String,
+}
+
+/// A MIDI file becomes the composer's song.
+async fn mid_import(State(s): State<Shared>, Query(q): Query<MidQ>, body: Bytes) -> impl IntoResponse {
+    let name = std::path::Path::new(&q.name).file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_else(|| "Imported".into());
+    match s.lock().import_midi(&body, &name) {
+        Ok(()) => (StatusCode::OK, "ok".to_string()),
+        Err(e) => (StatusCode::BAD_REQUEST, e),
+    }
 }
 
 #[derive(Deserialize)]

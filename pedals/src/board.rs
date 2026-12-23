@@ -233,6 +233,12 @@ pub enum Cmd {
     Stage { room: u32, stage: Option<Box<dyn RoomStage>> },
     /// A MIDI message from the page (the on-screen keyboard, the composer).
     Midi([u8; 3]),
+    /// The composer's song, flattened for playing.
+    Song(Box<crate::seq::SeqSong>),
+    /// Play or stop, optionally from a beat.
+    Transport { play: bool, from: Option<f64> },
+    /// Record what comes in while playing; click a metronome.
+    SeqOpts { recording: bool, metronome: bool },
 }
 
 pub enum Msg {
@@ -249,6 +255,10 @@ pub enum Msg {
     Expr(usize, f32),
     /// The tempo changed here (a tapped footswitch, or following MIDI clock).
     Tempo(f64),
+    /// A note played while the composer records: where (beats) and what.
+    Rec { beat: f64, msg: [u8; 3] },
+    /// The composer's transport: playing, and the position in beats.
+    Seq { playing: bool, pos: f64 },
 }
 
 pub enum Trash {
@@ -259,6 +269,7 @@ pub enum Trash {
     Switches(Box<Vec<SwitchAssign>>),
     Stage(Box<dyn RoomStage>),
     Jam(Box<dyn JamIo>),
+    Song(Box<crate::seq::SeqSong>),
 }
 
 /// The control thread's end of the engine.
@@ -308,9 +319,21 @@ pub struct Engine {
     /// what goes out to the jam: the master mix minus the jam partners' own
     /// rooms (they hear each other from the server, and themselves never)
     jam_send: [Vec<f32>; 2],
+    /// The composer's sequencer, and its metronome's sound this block.
+    seq: crate::seq::Sequencer,
+    click: Vec<f32>,
+    /// Notes the sequencer sent to MIDI outputs during the last `process` call:
+    /// (sample offset, output, message).
+    seq_out: Vec<(u32, u8, [u8; 3])>,
+    seq_reported: (bool, f64),
 }
 
 impl Engine {
+    /// Sequencer notes for the MIDI outputs from the last `process` call.
+    pub fn seq_out(&self) -> &[(u32, u8, [u8; 3])] {
+        &self.seq_out
+    }
+
     /// Output `ch` this block: the rooms sent straight there (add the master
     /// on top for [`Engine::master_out`] and the one after it).
     pub fn direct(&self, ch: usize) -> &[f32] {
@@ -349,6 +372,10 @@ impl Engine {
             jam: None,
             jam_in: (0..JAM_SLOTS * 2).map(|_| vec![0.0; max_block]).collect(),
             jam_send: [vec![0.0; max_block], vec![0.0; max_block]],
+            seq: crate::seq::Sequencer::new(sr),
+            click: vec![0.0; max_block],
+            seq_out: Vec::with_capacity(4096),
+            seq_reported: (false, -1.0),
         };
         (e, Remote { tx: ctx, rx: mrx, trash: trx })
     }
@@ -491,6 +518,15 @@ impl Engine {
             Cmd::Follow(on) => self.clock.follow = on,
             Cmd::TapCc(cc) => self.clock.tap_cc = cc,
             Cmd::Master(v) => self.master.target = v,
+            Cmd::Song(song) => {
+                let old = self.seq.set_song(song);
+                let _ = self.trash.push(Trash::Song(old));
+            }
+            Cmd::Transport { play, from } => self.seq.transport(play, from),
+            Cmd::SeqOpts { recording, metronome } => {
+                self.seq.recording = recording;
+                self.seq.metronome = metronome;
+            }
             Cmd::Midi(m) => {
                 let n = if m[0] & 0xF0 == 0xC0 || m[0] & 0xF0 == 0xD0 { 2 } else { 3 };
                 self.midi(&m[..n]);
@@ -506,19 +542,30 @@ impl Engine {
         }
     }
 
+    /// A note (or bend, controller) for the instruments on the boards, `at` samples into the block.
+    fn deliver(&mut self, m: &[u8], at: u32) {
+        for r in self.rooms.iter_mut() {
+            for s in r.slots.iter_mut() {
+                s.pedal.midi_at(m, at);
+            }
+        }
+    }
+
     fn midi(&mut self, m: &[u8]) {
         self.clock.midi(m);
         let voice = !m.is_empty() && (0x80..0xF0).contains(&m[0]);
+        // recording: notes and the sustain pedal, where the song is now
+        if voice && self.seq.recording && self.seq.playing && m.len() >= 3 && matches!(m[0] & 0xF0, 0x80 | 0x90 | 0xB0) {
+            let _ = self.tx.push(Msg::Rec { beat: self.seq.pos, msg: [m[0], m[1], m[2]] });
+        }
         for r in self.rooms.iter_mut() {
             if let Some(st) = r.stage.as_mut() {
                 st.midi(m);
             }
-            // notes, bends and controllers go to instruments on the boards
-            if voice {
-                for s in r.slots.iter_mut() {
-                    s.pedal.midi(m);
-                }
-            }
+        }
+        // notes, bends and controllers go to instruments on the boards
+        if voice {
+            self.deliver(m, 0);
         }
         if m.len() < 3 || m[0] & 0xF0 != 0xB0 {
             return;
@@ -607,6 +654,8 @@ impl Engine {
             d[..k].fill(0.0);
         }
         self.clock.begin();
+        self.seq.begin();
+        self.seq_out.clear();
         if total <= self.max_block {
             return self.process_block(inputs, out_l, out_r, midi, inserts, 0);
         }
@@ -637,6 +686,21 @@ impl Engine {
         }
         self.run_expression();
         let n = out_l.len().min(self.max_block);
+        // the composer: notes to the boards' instruments (on the sample) and to MIDI outs
+        let first = self.seq.events.len();
+        self.click[..n].fill(0.0);
+        self.seq.run(n, self.clock.tempo, off, &mut self.click[..n]);
+        for k in first..self.seq.events.len() {
+            let e = self.seq.events[k];
+            match e.dest {
+                crate::seq::SeqDest::Studio { .. } => self.deliver(&e.msg, e.offset.saturating_sub(off)),
+                crate::seq::SeqDest::Out { port, .. } => {
+                    if self.seq_out.len() < self.seq_out.capacity() {
+                        self.seq_out.push((e.offset, port, e.msg));
+                    }
+                }
+            }
+        }
         out_l[..n].fill(0.0);
         out_r[..n].fill(0.0);
         if !inserts.is_null() {
@@ -749,6 +813,9 @@ impl Engine {
             let g = self.master.next();
             out_l[i] *= g;
             out_r[i] *= g;
+            // the metronome is for you, not the jam
+            out_l[i] += self.click[i];
+            out_r[i] += self.click[i];
             if sending {
                 self.jam_send[0][i] *= g;
                 self.jam_send[1][i] *= g;
@@ -773,6 +840,10 @@ impl Engine {
                 }
             }
             let _ = self.tx.push(Msg::Master { left: self.peak_master[0], right: self.peak_master[1] });
+            if self.seq.playing || self.seq_reported.0 {
+                let _ = self.tx.push(Msg::Seq { playing: self.seq.playing, pos: self.seq.pos });
+                self.seq_reported = (self.seq.playing, self.seq.pos);
+            }
             // a tapped or followed tempo: tell the control side (not every tiny change)
             if self.clock.tempo_changed && (self.clock.tempo - self.tempo_reported).abs() >= 0.05 {
                 self.clock.tempo_changed = false;

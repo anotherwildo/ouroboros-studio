@@ -222,6 +222,16 @@ The **Sounds** button opens your sound library (the `sounds` folder in the studi
 
 Put a **Sampler** pedal on any room's board (a Keys room with no input is the usual place) and play it from your MIDI keyboard (through the MIDI page's routes to the studio), the keys on the pedal, or your computer keys (A W S E D F T G … ; Z and X change octave). It has volume, tone, its own envelope or the sound's, velocity, transpose and fine tune, pan and width, glide, bend range, poly/mono/legato, polyphony up to 64 voices, the sustain pedal, and a MIDI channel. The effects after it on the board process it like any instrument.
 
+### Compose
+
+The **Compose** page writes music with MIDI: tracks, patterns and a piano roll, played in time with the studio's tempo.
+
+- **Tracks** play instruments in the studio (Samplers on that MIDI channel, or set to Omni) or go out of MIDI output 1 or 2 to hardware synths, each on its own channel. Mute, solo, and ● to choose the track recording goes to.
+- **Clips and patterns**: double-click a track's timeline to make a clip. A clip plays a pattern and repeats it if you stretch it. *Linked copy* shares the pattern (edit one, they all change); *Copy* gets its own. Drag clips to move them (Shift: by the beat), drag the end to stretch, Ctrl-drag to copy, Alt-drag for a linked copy.
+- **Piano roll**: click to add a note (drag right to make it longer), drag to move or stretch, right-click to delete, Ctrl-drag to select, arrows to move and transpose (Shift: octave), Ctrl+C/V/D to copy, paste and duplicate, Q to quantize. The velocity lane sets how hard each note plays.
+- **Transport**: Space plays and stops, Home goes to the start, the ruler sets where play starts, and dragging on the ruler marks the loop. Metronome, and Rec: play your MIDI keyboard (or the page's keys) and the notes go into the armed track, snapped if you set Rec snap.
+- **Songs**: Save, Open and New; Import .mid and Export .mid for other DAWs and notation programs. The song is also saved with the session.
+
 ### Big-box pedals
 
 Chronos, Aether and Mercury are big pedals like the multi-machine boxes: a display where you pick the machine (◀ ▶ or tap the name), a top row of main knobs, a second row of fine-tuning knobs, and three footswitches (on, tap tempo, and hold, freeze or fast). Each machine has two or three knobs of its own (Tweak and Tweez); their names change with the machine. Every machine is ready in memory, so switching machines is instant.
