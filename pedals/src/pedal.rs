@@ -148,6 +148,9 @@ pub trait Pedal: Send {
     /// Set control `index` (already clamped to its spec).
     fn set(&mut self, index: usize, value: f32);
     fn reset(&mut self) {}
+    /// A MIDI message from the studio's MIDI routes (instruments play notes;
+    /// effects ignore it). Called on the audio thread before `process`.
+    fn midi(&mut self, _m: &[u8]) {}
     fn reading(&self) -> Reading {
         Reading::default()
     }

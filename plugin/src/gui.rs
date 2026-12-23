@@ -157,7 +157,8 @@ fn add_menu(ui: &mut egui::Ui, c: &mut Control, st: &mut UiState) {
     ui.menu_button(RichText::new("+ Add pedal").strong(), |ui| {
         let order = ["Instruments", "Utility", "Dynamics", "Drive", "Filter", "Pitch", "Modulation", "Delay", "Reverb", "Amp & cab", "Rack", "Plugins", "Ouroboros FX"];
         for cat in order {
-            let items: Vec<Entry> = st.catalog.iter().filter(|e| e.category == cat).cloned().collect();
+            // the Sampler needs MIDI notes; this plugin is an effect, so it lives in the studio
+            let items: Vec<Entry> = st.catalog.iter().filter(|e| e.category == cat && e.needs != "sound").cloned().collect();
             if items.is_empty() {
                 continue;
             }

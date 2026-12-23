@@ -195,7 +195,7 @@ fn key(room: u32, id: u32) -> String {
 
 impl Studio {
     pub fn new(sr: f32, max_block: usize, home: PathBuf, remote: Remote, autosave: bool) -> Self {
-        for d in ["nam", "irs", "presets/boards", "presets/pedals"] {
+        for d in ["nam", "irs", "sounds", "presets/boards", "presets/pedals"] {
             let _ = std::fs::create_dir_all(home.join(d));
         }
         let mut st = Self {
@@ -1316,6 +1316,20 @@ impl Studio {
             "load_board" => self.load_board(room, &s("name").unwrap_or_default())?,
             "save_pedal_preset" => self.save_pedal_preset(room, id, &s("name").unwrap_or_default())?,
             "load_pedal_preset" => self.load_pedal_preset(room, id, &s("name").unwrap_or_default())?,
+            // a note from the page's keyboard (or the composer): channel 1 unless given
+            "note" => {
+                let note = f("note").unwrap_or(60.0).clamp(0.0, 127.0) as u8;
+                let vel = f("vel").unwrap_or(100.0).clamp(0.0, 127.0) as u8;
+                let ch = (f("channel").unwrap_or(1.0).clamp(1.0, 16.0) as u8) - 1;
+                let on = a.get("on").and_then(|v| v.as_bool()).unwrap_or(true);
+                self.remote.send(Cmd::Midi(if on && vel > 0 { [0x90 | ch, note, vel] } else { [0x80 | ch, note, 0] }));
+            }
+            "all_notes_off" => {
+                for ch in 0..16u8 {
+                    self.remote.send(Cmd::Midi([0xB0 | ch, 64, 0]));
+                    self.remote.send(Cmd::Midi([0xB0 | ch, 123, 0]));
+                }
+            }
             "tempo" => {
                 self.s.tempo = f("bpm").unwrap_or(120.0).clamp(20.0, 300.0) as f64;
                 self.remote.send(Cmd::Tempo(self.s.tempo));
@@ -1510,7 +1524,8 @@ impl Studio {
             "catalog": catalog,
             "library": {
                 "nam": preset::list(&self.home, &["nam"]),
-                "irs": preset::list(&self.home, &["wav"]),
+                "irs": preset::list(&self.home, &["wav"]).into_iter().filter(|p| !p.starts_with("sounds/")).collect::<Vec<_>>(),
+                "sounds": ouroboros_pedals::sampler::list_sounds(&self.home),
                 "lv2": lv2,
                 "boards": preset::board_names(&self.home),
                 "pedal_presets": self.pedal_presets(),

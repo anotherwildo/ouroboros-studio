@@ -26,6 +26,7 @@ pub mod pitch;
 pub mod preset;
 pub mod rack;
 pub mod reverb;
+pub mod sampler;
 pub mod space;
 pub mod stations;
 pub mod vocal;
