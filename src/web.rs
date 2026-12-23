@@ -37,6 +37,9 @@ pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()>
         .route("/api/state", get(state))
         .route("/api/action", post(action))
         .route("/api/upload", post(upload))
+        .route("/api/wave", get(wave))
+        .route("/api/wave.wav", get(wave_wav))
+        .route("/api/wave_import", post(wave_import).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
         .route("/ws", get(ws))
         .route("/api/tutor/status", get(tutor_status))
         .route("/api/tutor/chat", post(tutor_chat))
@@ -86,6 +89,57 @@ async fn upload(State(s): State<Shared>, Query(q): Query<Up>, body: Bytes) -> im
             (StatusCode::OK, format!("{dir}/{}.{ext}", base.trim()))
         }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct WaveQ {
+    room: u32,
+    track: usize,
+    #[serde(default)]
+    n: Option<usize>,
+    #[serde(default)]
+    start: Option<usize>,
+    #[serde(default)]
+    end: Option<usize>,
+}
+
+/// A loop's waveform for the editor.
+async fn wave(State(s): State<Shared>, Query(q): Query<WaveQ>) -> impl IntoResponse {
+    match s.lock().wave_json(q.room, q.track, q.n.unwrap_or(1600)) {
+        Ok(v) => (StatusCode::OK, Json(v)),
+        // an empty or busy loop is an answer, not a failure
+        Err(e) => (StatusCode::OK, Json(json!({"error": e}))),
+    }
+}
+
+/// A loop, or the selected part of it, as a WAV download.
+async fn wave_wav(State(s): State<Shared>, Query(q): Query<WaveQ>) -> axum::response::Response {
+    let st = s.lock();
+    let name = {
+        let r = st.s.rooms.iter().find(|r| r.id == q.room).map(|r| r.name.clone()).unwrap_or_default();
+        let clean: String = r.chars().filter(|c| c.is_alphanumeric() || *c == ' ' || *c == '-').collect();
+        format!("{} loop {}.wav", clean.trim(), q.track + 1)
+    };
+    match st.wave_wav(q.room, q.track, q.start.unwrap_or(0), q.end.unwrap_or(0)) {
+        Ok(b) => (
+            StatusCode::OK,
+            [("content-type", "audio/wav".to_string()), ("content-disposition", format!("attachment; filename=\"{name}\""))],
+            b,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::CONFLICT, e).into_response(),
+    }
+}
+
+/// Load an uploaded WAV into a loop.
+async fn wave_import(State(s): State<Shared>, Query(q): Query<WaveQ>, body: Bytes) -> impl IntoResponse {
+    if body.len() > 256 << 20 {
+        return (StatusCode::BAD_REQUEST, "That file is too big (256 MB at most)".to_string());
+    }
+    match s.lock().wave_import(q.room, q.track, &body) {
+        Ok(()) => (StatusCode::OK, "ok".to_string()),
+        Err(e) => (StatusCode::BAD_REQUEST, e),
     }
 }
 

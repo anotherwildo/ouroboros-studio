@@ -117,6 +117,19 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 .target input[type=range]{width:100%}
 .dockctl{display:flex;flex-direction:column;gap:6px;justify-content:center;min-width:150px}
 /* sheets */
+/* waveform editor: a full page over the studio */
+.wave{position:fixed;inset:0;background:var(--bg);z-index:55;display:none;flex-direction:column}
+.wave.open{display:flex}
+.wave header{gap:8px}
+.wave .wbody{flex:1;display:flex;flex-direction:column;gap:10px;padding:12px 16px;overflow:auto}
+.wave .wcanvas{position:relative;flex:1;min-height:220px;background:#0a0c0f;border:1px solid var(--line);border-radius:var(--r);touch-action:none;cursor:crosshair}
+.wave canvas{position:absolute;inset:0;width:100%;height:100%}
+.wave .wtools{display:flex;flex-wrap:wrap;gap:12px}
+.wave .wgroup{display:flex;flex-wrap:wrap;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px}
+.wave .wgroup b{font-size:12px;color:var(--dim);margin-right:4px}
+.wave .wsel{font-variant-numeric:tabular-nums}
+.wave .wnone{flex:1;display:flex;align-items:center;justify-content:center;color:var(--dim);text-align:center;padding:24px}
+.wave input[type=number]{width:70px}
 .sheet{position:fixed;inset:0;background:#000a;display:none;align-items:flex-end;justify-content:center;z-index:60}
 .sheet.open{display:flex}
 .sheet .box{background:var(--panel);border:1px solid var(--line);border-radius:16px 16px 0 0;width:min(920px,100%);max-height:82vh;overflow:auto;padding:16px}
@@ -194,6 +207,20 @@ select.tab.addroom{width:auto;cursor:pointer}
   <div class="targets" id="targets"></div>
 </div>
 
+<div class="wave" id="wave">
+  <header>
+    <button id="waveBack" title="Back to the studio">← Back</button>
+    <b id="waveTitle">Waveform</b>
+    <div class="tabs" id="waveTracks"></div>
+    <span class="spacer"></span>
+    <span class="small wsel" id="waveSel"></span>
+  </header>
+  <div class="wbody">
+    <div class="wcanvas" id="waveCanvas"><canvas id="waveC"></canvas><canvas id="waveO"></canvas></div>
+    <div class="wnone" id="waveNone" style="display:none"></div>
+    <div class="wtools" id="waveTools"></div>
+  </div>
+</div>
 <div class="sheet" id="sheet"><div class="box" id="sheetBox"></div></div>
 <div class="toast" id="toast"></div>
 
@@ -246,7 +273,7 @@ function connect() {
       if (midiOpen && $("#sheet").classList.contains("open") && document.activeElement?.tagName !== "INPUT") openMidi();
     }
     if (m.error) toast(m.error);
-    if (m.live) { L = m.live; LP = m.loops || {}; const key = () => JSON.stringify([J.slots || null, J.connected, J.available, J.on]); const was = key(); J = m.jam || J; live(); loopsLive(); if (was !== key()) jamChanged(); }
+    if (m.live) { L = m.live; LP = m.loops || {}; const key = () => JSON.stringify([J.slots || null, J.connected, J.available, J.on]); const was = key(); J = m.jam || J; live(); loopsLive(); if (W.room !== null && W.data) waveOverlay(); if (was !== key()) jamChanged(); }
   };
 }
 
@@ -643,6 +670,7 @@ function loopsPanel(R) {
       el("div", {class: "lrow"},
         el("button", {id: `ls-${t}`, onclick: () => act("stop_clear", t), title: "Stop; press again to clear"}, "Stop"),
         el("button", {id: `lu-${t}`, onclick: () => act("undo_redo", t), title: "Undo or redo the last dub"}, "Undo")),
+      el("button", {class: "mini", style: {alignSelf: "stretch", padding: "4px 6px"}, onclick: () => openWave(R.id, t), title: "See the whole loop and edit it"}, "Waveform"),
       el("div", {class: "lmeter"}, el("i", {id: `lm-${t}`})),
       el("input", {type: "range", min: 0, max: 1.25, step: .01, value: lc.levels[t], title: "Level",
         oninput: e => send({type: "loop_track", room: R.id, track: t, level: +e.target.value})})));
@@ -682,6 +710,147 @@ function openFootswitches(R) {
     set.length ? el("div", {}, el("h4", {}, "Set up"), set) : null,
     el("h4", {}, "Give a footswitch a job"), rows,
     el("p", {}, el("button", {onclick: closeSheet}, "Done")));
+}
+
+// --------------------------------------------------------- waveform editor
+const W = {room: null, track: 0, data: null, sel: [0, 0], drag: null};
+function openWave(r, t) {
+  W.room = r; W.track = t; W.sel = [0, 0];
+  $("#wave").classList.add("open");
+  waveTabs(); waveTools(); waveLoad();
+}
+function closeWave() { $("#wave").classList.remove("open"); W.room = null; }
+$("#waveBack").onclick = closeWave;
+function waveTabs() {
+  const R = S.rooms.find(r => r.id === W.room);
+  $("#waveTitle").textContent = `${R ? R.name : "Room"}: loop ${W.track + 1}`;
+  const box = $("#waveTracks"); box.innerHTML = "";
+  const lp = LP[W.room];
+  for (let t = 0; t < 6; t++) {
+    const has = lp && lp.tracks[t] && lp.tracks[t].has_loop;
+    box.append(el("button", {class: "tab" + (t === W.track ? " sel" : ""), title: has ? "" : "Empty: import a WAV into it",
+      onclick: () => { W.track = t; W.sel = [0, 0]; waveTabs(); waveLoad(); }}, `${t + 1}${has ? "" : " ·"}`));
+  }
+}
+async function waveLoad() {
+  if (W.room === null) return;
+  const c = $("#waveCanvas"), none = $("#waveNone");
+  const n = Math.max(200, Math.min(4000, Math.round(c.clientWidth * (window.devicePixelRatio || 1))));
+  const r = await fetch(`/api/wave?room=${W.room}&track=${W.track}&n=${n}`);
+  const j = await r.json();
+  if (!r.ok || j.error) {
+    W.data = null; c.style.display = "none"; none.style.display = "flex";
+    none.textContent = j.error === "That loop is empty" ? "This loop is empty. Record into it, or use Import WAV below." : j.error;
+    if (j.error !== "That loop is empty") setTimeout(() => { if (W.room !== null && !W.data) waveLoad(); }, 800);
+  } else {
+    W.data = j; c.style.display = ""; none.style.display = "none";
+  }
+  waveTools(); waveDraw();
+}
+function waveDraw() {
+  const cv = $("#waveC"), d = W.data; if (!d) return;
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth * dpr, h = cv.clientHeight * dpr;
+  cv.width = w; cv.height = h;
+  const g = cv.getContext("2d"); g.clearRect(0, 0, w, h);
+  // beat lines, when the loop is in time with the studio
+  if (d.beats > 0) { g.fillStyle = "#1c2129"; for (let b = 1; b < d.beats; b++) g.fillRect(Math.round(b / d.beats * w), 0, 1, h); }
+  g.fillStyle = "#2a3039"; g.fillRect(0, h / 2, w, 1);
+  const p = d.peaks, cw = w / p.length;
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--ok").trim() || "#4cc38a";
+  p.forEach(([lo, hi], i) => { const y0 = h / 2 - hi * h / 2, y1 = h / 2 - lo * h / 2; g.fillRect(i * cw, y0, Math.max(1, cw), Math.max(1, y1 - y0)); });
+  waveOverlay();
+}
+function waveOverlay() {
+  const ov = $("#waveO"), d = W.data; if (!d) return;
+  const dpr = window.devicePixelRatio || 1, w = ov.clientWidth * dpr, h = ov.clientHeight * dpr;
+  if (ov.width !== w || ov.height !== h) { ov.width = w; ov.height = h; }
+  const g = ov.getContext("2d"); g.clearRect(0, 0, w, h);
+  const [a, b] = [Math.min(...W.sel), Math.max(...W.sel)];
+  if (b > a) { g.fillStyle = "rgba(230,162,60,.25)"; g.fillRect(a / d.frames * w, 0, (b - a) / d.frames * w, h);
+    g.fillStyle = "#e6a23c"; g.fillRect(a / d.frames * w, 0, 2, h); g.fillRect(b / d.frames * w - 2, 0, 2, h); }
+  else if (a > 0) { g.fillStyle = "#e6a23c"; g.fillRect(a / d.frames * w, 0, 2, h); }
+  const lp = LP[W.room], tr = lp && lp.tracks[W.track];
+  if (tr && tr.has_loop && tr.state === "playing") { g.fillStyle = "#fff"; g.fillRect(tr.phase * w, 0, 2, h); }
+  const sec = f => (f / d.sr).toFixed(2) + " s";
+  $("#waveSel").textContent = b > a ? `Selected ${sec(a)} – ${sec(b)} (${sec(b - a)}) of ${sec(d.frames)}` : a > 0 ? `At ${sec(a)} of ${sec(d.frames)}` : `${sec(d.frames)}${d.beats > 0 ? `, ${+d.beats.toFixed(2)} beats` : ""} · drag to select`;
+}
+(function waveMouse() {
+  const c = $("#waveCanvas");
+  const at = e => { const r = c.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (W.data ? W.data.frames : 0)); };
+  c.addEventListener("pointerdown", e => { if (!W.data) return; c.setPointerCapture(e.pointerId); W.drag = at(e); W.sel = [W.drag, W.drag]; waveOverlay(); });
+  c.addEventListener("pointermove", e => { if (W.drag === null) return; W.sel = [W.drag, at(e)]; waveOverlay(); });
+  c.addEventListener("pointerup", () => { W.drag = null; waveTools(); });
+  window.addEventListener("resize", () => { if (W.room !== null) waveLoad(); });
+  document.addEventListener("keydown", e => {
+    if (W.room === null || e.target.matches("input,select,textarea")) return;
+    const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+    const map = {x: "cut", c: "copy", v: "paste", z: "undo"};
+    if (mod && map[k]) { e.preventDefault(); map[k] === "undo" ? waveUndo() : waveEdit(map[k]); }
+    else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); waveEdit("cut"); }
+    else if (e.key === "Escape") closeWave();
+  });
+})();
+async function wavePost(body) {
+  const r = await fetch("/api/action", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || "That didn't work"); return false; }
+  return true;
+}
+async function waveEdit(op, db) {
+  const [a, b] = [Math.min(...W.sel), Math.max(...W.sel)];
+  if (await wavePost({type: "wave_edit", room: W.room, track: W.track, op, start: a, end: b, db: db || 0})) {
+    if (["trim", "cut", "half_speed", "double_speed"].includes(op)) W.sel = [0, 0];
+    if (op === "paste" && W.data) W.sel = [a, a];
+    if (op === "copy") toast("Copied");
+    setTimeout(waveLoad, 120);
+  }
+}
+async function waveUndo() { if (await wavePost({type: "wave_undo", room: W.room, track: W.track})) setTimeout(waveLoad, 120); }
+function waveExport(part) {
+  const [a, b] = [Math.min(...W.sel), Math.max(...W.sel)];
+  const q = part && b > a ? `&start=${a}&end=${b}` : "";
+  const link = el("a", {href: `/api/wave.wav?room=${W.room}&track=${W.track}${q}`, download: ""}); document.body.append(link); link.click(); link.remove();
+}
+function waveImport() {
+  const f = el("input", {type: "file", accept: ".wav,audio/wav,audio/x-wav", style: {display: "none"}});
+  f.onchange = async () => {
+    const file = f.files[0]; f.remove(); if (!file) return;
+    if (W.data && !confirm(`Replace loop ${W.track + 1} with ${file.name}? (Undo brings it back.)`)) return;
+    toast(`Loading ${file.name}…`);
+    const r = await fetch(`/api/wave_import?room=${W.room}&track=${W.track}`, {method: "POST", body: file});
+    if (!r.ok) { toast(await r.text()); return; }
+    W.sel = [0, 0]; setTimeout(waveLoad, 200); setTimeout(waveTabs, 300);
+  };
+  document.body.append(f); f.click();
+}
+function waveTools() {
+  const box = $("#waveTools"); box.innerHTML = "";
+  const d = W.data, sel = Math.max(...W.sel) > Math.min(...W.sel), lp = LP[W.room], tr = lp && lp.tracks[W.track];
+  const B = (label, op, title, need) => el("button", {disabled: !d || (need && !sel), title, onclick: () => waveEdit(op)}, label);
+  const db = el("input", {type: "number", value: -3, step: 1, min: -48, max: 24, title: "dB"});
+  box.append(
+    el("div", {class: "wgroup"}, el("b", {}, "Edit"),
+      B("Trim", "trim", "Keep only the selection", true), B("Cut", "cut", "Take the selection out (Ctrl+X)", true),
+      B("Copy", "copy", "Copy the selection (Ctrl+C)", true),
+      el("button", {disabled: !d || !(d.clip > 0), title: "Put what you copied at the selection (Ctrl+V); it can come from any loop", onclick: () => waveEdit("paste")}, "Paste"),
+      B("Silence", "silence", "Make the selection (or the whole loop) silent", false),
+      el("button", {disabled: !d || !(d.undo > 0), title: "Undo the last edit (Ctrl+Z)", onclick: waveUndo}, d && d.undo ? `Undo (${d.undo})` : "Undo")),
+    el("div", {class: "wgroup"}, el("b", {}, "Level"),
+      B("Fade in", "fade_in", "Fade the selection in", true), B("Fade out", "fade_out", "Fade the selection out", true),
+      B("Normalize", "normalize", "Bring the loudest peak (of the selection or the whole loop) to full level", false),
+      db, el("button", {disabled: !d, title: "Change the level of the selection (or the whole loop)", onclick: () => waveEdit("gain", +db.value)}, "dB"),
+    ),
+    el("div", {class: "wgroup"}, el("b", {}, "Time"),
+      B("Reverse", "reverse", "Play the selection (or the whole loop) backwards", false),
+      B("Half speed", "half_speed", "The whole loop twice as long, an octave down", false),
+      B("Double speed", "double_speed", "The whole loop half as long, an octave up", false)),
+    el("div", {class: "wgroup"}, el("b", {}, "Files"),
+      el("button", {onclick: waveImport, title: "Load a WAV file into this loop"}, "Import WAV"),
+      el("button", {disabled: !d, onclick: () => waveExport(false)}, "Export loop"),
+      el("button", {disabled: !d || !sel, onclick: () => waveExport(true)}, "Export selection")),
+    el("div", {class: "wgroup"}, el("b", {}, "Play"),
+      el("button", {onclick: () => send({type: "loop", room: W.room, do: "rec_play", track: W.track})}, tr && tr.state === "playing" ? "Dub" : "Play"),
+      el("button", {onclick: () => send({type: "loop", room: W.room, do: "stop", track: W.track})}, "Stop")));
 }
 
 // --------------------------------------------------------- expression dock

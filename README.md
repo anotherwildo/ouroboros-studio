@@ -60,6 +60,23 @@ a room. The session code stays on this computer: the page never shows it.
 The jam needs the studio at 48 kHz, and a jam server from Ouroboros 0.4.1 or later
 (older servers still work for the looper's jam, but send only the mix).
 
+## Waveform editor
+
+Every loop track has a **Waveform** button that opens the whole loop on its own
+page. Drag across the waveform to select part of it, then:
+
+| | |
+|---|---|
+| Edit | Trim (keep the selection), Cut, Copy, Paste, Silence, Undo (ten steps) |
+| Level | Fade in, Fade out, Normalize, change the level by any number of dB |
+| Time | Reverse; the whole loop at half speed (an octave down) or double speed (an octave up) |
+| Files | Import a WAV into the loop (any rate, mono or stereo), export the loop or the selection as a WAV |
+
+Level and reverse edits work on the whole loop when nothing is selected. What you
+copy can be pasted into any loop in any room. The loop keeps playing while you
+edit, and its length in beats follows its new length so it stays in time.
+Keys: Ctrl+X / C / V / Z, Delete cuts, Esc goes back.
+
 ## Controller profiles
 
 The **MIDI** page sets up a controller for the studio in one click: it writes

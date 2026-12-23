@@ -122,6 +122,7 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %changelog
 * Tue Dec 22 2026 anotherwildo - 0.5.1-1
 - Jam: partners no longer hear themselves back; the studio sends its mix minus their rooms
+- Waveform editor for every loop: trim, cut, copy, paste, silence, fades, normalize, gain, reverse, half/double speed, WAV import and export, undo
 
 * Mon Dec 21 2026 anotherwildo - 0.5.0-1
 - Rooms by type, none or many of each; any interface channel in and out; jam partners as room inputs
