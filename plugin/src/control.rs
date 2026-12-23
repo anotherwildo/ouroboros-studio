@@ -436,7 +436,7 @@ impl Control {
                         None => {}
                     }
                 }
-                Msg::Master { .. } | Msg::Expr(..) | Msg::Tempo(_) => {}
+                Msg::Master { .. } | Msg::Expr(..) | Msg::Tempo(_) | Msg::Rec { .. } | Msg::Seq { .. } => {}
             }
         }
         for s in &self.s.slots {
