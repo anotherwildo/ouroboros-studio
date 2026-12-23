@@ -13,6 +13,7 @@ COPY pedals pedals
 # The rest of the workspace (the plugin isn't built here, but Cargo reads it)
 COPY plugin plugin
 COPY vocalbooth vocalbooth
+COPY sampler sampler
 COPY xtask xtask
 COPY patches patches
 COPY .cargo .cargo
