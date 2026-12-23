@@ -129,7 +129,7 @@ async fn upload(State(s): State<Shared>, Query(q): Query<Up>, body: Bytes) -> im
         "ir" => ("irs".to_string(), "wav"),
         // a sound: a WAV or an SFZ, loose or in an instrument folder
         "sound" => {
-            let ext = if lower.ends_with(".sfz") { "sfz" } else if lower.ends_with(".wav") { "wav" } else { return (StatusCode::BAD_REQUEST, "Sounds are WAV or SFZ files".to_string()) };
+            let ext = if lower.ends_with(".sfz") { "sfz" } else if lower.ends_with(".sf2") { "sf2" } else if lower.ends_with(".wav") { "wav" } else { return (StatusCode::BAD_REQUEST, "Sounds are WAV, SFZ or SF2 files".to_string()) };
             let folder = q.folder.as_deref().map(clean).filter(|f| !f.is_empty());
             let dir = match folder {
                 Some(f) => format!("sounds/{f}"),

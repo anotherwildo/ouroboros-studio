@@ -28,6 +28,8 @@ jobs:
           test -f "/usr/lib/clap/Ouroboros Pedalboard.clap"
           test -f "/usr/lib/clap/Ouroboros Vocal Booth.clap"
           test -x /usr/bin/ouroboros-vocal-booth
+          test -f "/usr/lib/clap/Ouroboros Sampler.clap"
+          test -x /usr/bin/ouroboros-sampler
           test -f /usr/share/applications/ouroboros-studio.desktop
           # the suite package only pulls in the other apps (from Copr), so check what it asks for
           rpm -qp --requires rb/RPMS/noarch/ouroboros-suite-*.rpm | grep -q "^ouroboros-studio = "

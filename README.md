@@ -218,9 +218,14 @@ The **Sounds** button opens your sound library (the `sounds` folder in the studi
 
 - **your own recordings**: one WAV per note, named by the note (`C3.wav`, `F#3.wav`, `Bb3.wav`, or `Tele C4.wav`). The Sampler fills in the notes between, and several takes of one note become velocity layers, softest to loudest. Make one from the Sounds page: name the instrument, choose the WAVs.
 - **an SFZ instrument**: the open format most free sample libraries use. Unzip a library (its `.sfz` and samples folder) into `sounds`. The Sampler reads regions, key and velocity ranges, root keys and tuning, loops, envelopes, release samples, round robins and choke groups.
+- **a SoundFont** (.sf2): pick its preset on the Sampler.
 - **a single WAV**, played across the keyboard from its root note (from the file's sampler chunk, its name, or middle C).
 
 Put a **Sampler** pedal on any room's board (a Keys room with no input is the usual place) and play it from your MIDI keyboard (through the MIDI page's routes to the studio), the keys on the pedal, or your computer keys (A W S E D F T G … ; Z and X change octave). It has volume, tone, its own envelope or the sound's, velocity, transpose and fine tune, pan and width, glide, bend range, poly/mono/legato, polyphony up to 64 voices, the sustain pedal, and a MIDI channel. The effects after it on the board process it like any instrument.
+
+### Ouroboros Sampler (app and plugin)
+
+The Sampler is also its own app and a CLAP/VST3 **instrument plugin** for any DAW (Ardour, Bitwig, Reaper, Ouroboros…). It plays the same sound library (`sounds` in `~/Music/Ouroboros Studio`): pick a sound, and a SoundFont's preset, at the top of its window; every control is a DAW parameter, and the sound is saved with the project.
 
 ### Compose
 

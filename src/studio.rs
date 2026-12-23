@@ -730,6 +730,9 @@ impl Studio {
     /// Build a pedal again from its state and swap it in, keeping its place.
     fn rebuild_slot(&mut self, room: u32, id: u32) {
         let Some(mut st) = self.slot_mut(room, id).cloned() else { return };
+        if st.kind == "sampler" {
+            st.name.clear(); // a SoundFont's preset names the pedal
+        }
         let slot = self.build_slot(room, &mut st);
         if let Some(x) = self.slot_mut(room, id) {
             *x = st;

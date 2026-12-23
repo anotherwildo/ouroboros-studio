@@ -671,6 +671,10 @@ function pedal(R, s, index) {
   if (e.needs === "sound") {
     p.append(el("select", {class: "chooser", title: "The sound it plays", onchange: ev => send({type: "set_file", room: R.id, id: s.id, file: ev.target.value})},
       S.library.sounds.map(f => el("option", {value: f, selected: f === s.file}, soundName(f)))));
+    // a SoundFont's presets
+    const pi = s.specs.findIndex(sp => sp.key === "preset");
+    if (pi >= 0) p.append(el("select", {class: "chooser", title: "The SoundFont's preset", onchange: ev => send({type: "set", room: R.id, id: s.id, index: pi, value: +ev.target.value})},
+      s.specs[pi].options.map((o, k) => el("option", {value: k, selected: Math.round(s.values[pi]) === k}, o))));
   }
   if (s.kind === "tuner") {
     p.append(el("div", {class: "tuner"}, el("div", {class: "n", id: `tn-${s.id}`}, "–"),
@@ -1400,8 +1404,8 @@ $("#tempo").onchange = e => send({type: "tempo", bpm: +e.target.value});
 let taps = [];
 
 // ------------------------------------------------------------- the sound library
-function soundName(f) { return f.replace(/^sounds\//, "").replace(/\.(sfz|wav)$/i, ""); }
-function soundKind(f) { return /\.sfz$/i.test(f) ? "SFZ" : /\.wav$/i.test(f) ? "WAV" : "Folder"; }
+function soundName(f) { return f.replace(/^sounds\//, "").replace(/\.(sfz|sf2|wav)$/i, ""); }
+function soundKind(f) { return /\.sfz$/i.test(f) ? "SFZ" : /\.sf2$/i.test(f) ? "SF2" : /\.wav$/i.test(f) ? "WAV" : "Folder"; }
 
 let previewAudio = null;
 function openSounds(addTo) {
@@ -1421,7 +1425,7 @@ function openSounds(addTo) {
         el("button", {class: "mini", title: "Hear it", onclick: () => {
           if (previewAudio) previewAudio.pause();
           previewAudio = new Audio(`/api/sound_preview?file=${encodeURIComponent(f)}`);
-          previewAudio.play().catch(() => toast("No preview for this sound"));
+          previewAudio.play().catch(() => toast(/\.sf2$/i.test(f) ? "Add a SoundFont to a room to hear its presets" : "No preview for this sound"));
         }}, "▶ Hear"),
         R ? el("button", {class: "mini primary", onclick: () => { send({type: "add_pedal", room: R.id, kind: "sampler", file: f}); closeSheet(); toast(`Added ${parts.length ? parts[parts.length - 1] : soundName(f)} to ${R.name}`); }}, `Add to ${R.name}`) : null));
     }
@@ -1440,7 +1444,7 @@ function openSounds(addTo) {
     toast(`${name}: ${n} sample${n === 1 ? "" : "s"} added`);
     setTimeout(() => openSounds(addTo), 600);
   }});
-  const single = el("input", {type: "file", accept: ".wav,.sfz", multiple: true, style: {display: "none"}, onchange: async ev => {
+  const single = el("input", {type: "file", accept: ".wav,.sfz,.sf2", multiple: true, style: {display: "none"}, onchange: async ev => {
     for (const f of ev.target.files) {
       const r = await fetch(`/api/upload?kind=sound&name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
       if (!r.ok) toast(await r.text());
@@ -1455,7 +1459,7 @@ function openSounds(addTo) {
       el("p", {class: "small", style: {margin: "4px 0 8px"}}, "Record one note per WAV and name each file by its note: C3.wav, F#3.wav, Bb3.wav… The Sampler fills in the notes between. Several takes of the same note become velocity layers, softest to loudest."),
       el("div", {style: {display: "flex", gap: "8px", flexWrap: "wrap"}}, folder, el("button", {onclick: () => multi.click()}, "Choose WAVs…"), multi)),
     el("div", {class: "param", style: {marginTop: "10px"}},
-      el("b", {}, "Add a single WAV or an SFZ"), " ", el("button", {class: "mini", onclick: () => single.click()}, "Choose…"), single,
+      el("b", {}, "Add a WAV, an SFZ or a SoundFont (.sf2)"), " ", el("button", {class: "mini", onclick: () => single.click()}, "Choose…"), single,
       el("p", {class: "small", style: {margin: "6px 0 0"}}, "For a whole SFZ library (an .sfz with its samples folder), unzip it into your sounds folder: ", el("code", {}, (S.library.home || "") + "/sounds"))));
   setTimeout(() => q.focus(), 50);
 }

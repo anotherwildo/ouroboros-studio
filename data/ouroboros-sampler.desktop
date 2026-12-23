@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ouroboros Sampler
+GenericName=Sampler
+Comment=Plays your sound library from MIDI: SFZ instruments, SoundFonts and your own recordings
+Exec=ouroboros-sampler
+Icon=ouroboros-sampler
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+Keywords=sampler;sfz;soundfont;sf2;instrument;midi;keyboard;

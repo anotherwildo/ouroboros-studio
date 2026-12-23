@@ -222,8 +222,9 @@ impl Instrument {
         }
         match path.extension().map(|e| e.to_string_lossy().to_lowercase()).as_deref() {
             Some("sfz") => Self::from_sfz(path),
+            Some("sf2") => Self::from_sf2(path, 0),
             Some("wav") => Self::from_wav(path),
-            _ => Err("A sound is an .sfz, a .wav, or a folder of WAVs".into()),
+            _ => Err("A sound is an .sfz, an .sf2, a .wav, or a folder of WAVs".into()),
         }
     }
 
@@ -1116,6 +1117,7 @@ pub fn list_sounds(lib: &Path) -> Vec<String> {
         }
         let ext = |p: &Path, x: &str| p.extension().map(|e| e.eq_ignore_ascii_case(x)).unwrap_or(false);
         let rel = |p: &Path| p.strip_prefix(lib).map(|r| r.to_string_lossy().to_string()).ok();
+        out.extend(files.iter().filter(|p| ext(p, "sf2")).filter_map(|p| rel(p)));
         let sfz: Vec<&PathBuf> = files.iter().filter(|p| ext(p, "sfz")).collect();
         if !sfz.is_empty() {
             out.extend(sfz.iter().filter_map(|p| rel(p)));
@@ -1139,6 +1141,9 @@ pub fn list_sounds(lib: &Path) -> Vec<String> {
 
 /// One sample from an instrument to preview: the one nearest middle C, loudest layer.
 pub fn preview_sample(path: &Path) -> Option<PathBuf> {
+    if path.extension().map(|x| x.eq_ignore_ascii_case("sf2")).unwrap_or(false) {
+        return None;
+    }
     if path.is_dir() {
         let mut best: Option<(i32, PathBuf)> = None;
         for e in std::fs::read_dir(path).ok()?.flatten() {
@@ -1301,5 +1306,343 @@ mod tests {
         let l = list_sounds(&d);
         assert_eq!(l, vec!["sounds/Hit.wav", "sounds/Piano", "sounds/Strings/Strings.sfz"]);
         assert!(preview_sample(&s.join("Strings/Strings.sfz")).unwrap().ends_with("samples/a.wav"));
+    }
+}
+
+// ------------------------------------------------------------------ SoundFont 2
+
+/// A SoundFont's presets, sorted by bank and program: "000:000 Grand Piano".
+pub fn sf2_presets(path: &Path) -> Result<Vec<String>, String> {
+    let f = Sf2::read(path, false)?;
+    Ok(f.order.iter().map(|&i| {
+        let p = &f.phdr[i];
+        format!("{:03}:{:03} {}", p.bank, p.program, p.name)
+    }).collect())
+}
+
+struct Phdr {
+    name: String,
+    program: u16,
+    bank: u16,
+    bag: usize,
+}
+
+struct Shdr {
+    start: usize,
+    end: usize,
+    loop_start: usize,
+    loop_end: usize,
+    rate: u32,
+    pitch: u8,
+    correction: i8,
+}
+
+struct Sf2 {
+    phdr: Vec<Phdr>,
+    pbag: Vec<usize>,
+    pgen: Vec<(u16, [u8; 2])>,
+    inst_bag: Vec<usize>,
+    ibag: Vec<usize>,
+    igen: Vec<(u16, [u8; 2])>,
+    shdr: Vec<Shdr>,
+    smpl: Vec<i16>,
+    /// Indexes into `phdr` (without the terminal record), by bank then program.
+    order: Vec<usize>,
+}
+
+impl Sf2 {
+    fn read(path: &Path, with_samples: bool) -> Result<Self, String> {
+        let b = std::fs::read(path).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
+        if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"sfbk" {
+            return Err("That isn't a SoundFont (.sf2)".into());
+        }
+        let u32le = |i: usize| -> usize { b.get(i..i + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize).unwrap_or(0) };
+        let mut chunks: HashMap<[u8; 4], (usize, usize)> = HashMap::new();
+        // walk the top-level LISTs and the chunks in them
+        let mut i = 12;
+        while i + 8 <= b.len() {
+            let id = [b[i], b[i + 1], b[i + 2], b[i + 3]];
+            let len = u32le(i + 4);
+            if &id == b"LIST" {
+                let mut j = i + 12;
+                let end = (i + 8 + len).min(b.len());
+                while j + 8 <= end {
+                    let cid = [b[j], b[j + 1], b[j + 2], b[j + 3]];
+                    let cl = u32le(j + 4);
+                    chunks.insert(cid, (j + 8, cl.min(end.saturating_sub(j + 8))));
+                    j += 8 + cl + (cl & 1);
+                }
+            }
+            i += 8 + len + (len & 1);
+        }
+        let get = |id: &[u8; 4]| chunks.get(id).map(|&(o, l)| &b[o..o + l]).ok_or_else(|| format!("The SoundFont has no {} chunk", String::from_utf8_lossy(id)));
+        let name20 = |x: &[u8]| String::from_utf8_lossy(&x[..20]).trim_end_matches('\0').split('\0').next().unwrap_or("").trim().to_string();
+        let u16at = |x: &[u8], k: usize| u16::from_le_bytes([x[k], x[k + 1]]);
+        let u32at = |x: &[u8], k: usize| u32::from_le_bytes([x[k], x[k + 1], x[k + 2], x[k + 3]]);
+        let phdr: Vec<Phdr> = get(b"phdr")?.chunks_exact(38).map(|r| Phdr { name: name20(r), program: u16at(r, 20), bank: u16at(r, 22), bag: u16at(r, 24) as usize }).collect();
+        let pbag: Vec<usize> = get(b"pbag")?.chunks_exact(4).map(|r| u16at(r, 0) as usize).collect();
+        let pgen: Vec<(u16, [u8; 2])> = get(b"pgen")?.chunks_exact(4).map(|r| (u16at(r, 0), [r[2], r[3]])).collect();
+        let inst_bag: Vec<usize> = get(b"inst")?.chunks_exact(22).map(|r| u16at(r, 20) as usize).collect();
+        let ibag: Vec<usize> = get(b"ibag")?.chunks_exact(4).map(|r| u16at(r, 0) as usize).collect();
+        let igen: Vec<(u16, [u8; 2])> = get(b"igen")?.chunks_exact(4).map(|r| (u16at(r, 0), [r[2], r[3]])).collect();
+        let shdr: Vec<Shdr> = get(b"shdr")?
+            .chunks_exact(46)
+            .map(|r| Shdr {
+                start: u32at(r, 20) as usize,
+                end: u32at(r, 24) as usize,
+                loop_start: u32at(r, 28) as usize,
+                loop_end: u32at(r, 32) as usize,
+                rate: u32at(r, 36),
+                pitch: r[40],
+                correction: r[41] as i8,
+            })
+            .collect();
+        let smpl = if with_samples { get(b"smpl")?.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]])).collect() } else { vec![] };
+        let mut order: Vec<usize> = (0..phdr.len().saturating_sub(1)).collect();
+        order.sort_by_key(|&k| (phdr[k].bank, phdr[k].program));
+        if order.is_empty() {
+            return Err("The SoundFont has no presets".into());
+        }
+        Ok(Self { phdr, pbag, pgen, inst_bag, ibag, igen, shdr, smpl, order })
+    }
+
+    /// The generators of each zone in `bags[from..to]`.
+    fn zones(bags: &[usize], gens: &[(u16, [u8; 2])], from: usize, to: usize) -> Vec<HashMap<u16, [u8; 2]>> {
+        (from..to.min(bags.len().saturating_sub(1)))
+            .map(|z| gens[bags[z].min(gens.len())..bags[z + 1].min(gens.len())].iter().map(|&(op, a)| (op, a)).collect())
+            .collect()
+    }
+}
+
+const G_START: u16 = 0;
+const G_END: u16 = 1;
+const G_LOOP_START: u16 = 2;
+const G_LOOP_END: u16 = 3;
+const G_START_COARSE: u16 = 4;
+const G_END_COARSE: u16 = 12;
+const G_PAN: u16 = 17;
+const G_ATTACK: u16 = 34;
+const G_HOLD: u16 = 35;
+const G_DECAY: u16 = 36;
+const G_SUSTAIN: u16 = 37;
+const G_RELEASE: u16 = 38;
+const G_INSTRUMENT: u16 = 41;
+const G_KEYS: u16 = 43;
+const G_VELS: u16 = 44;
+const G_ATTEN: u16 = 48;
+const G_LOOP_START_COARSE: u16 = 45;
+const G_LOOP_END_COARSE: u16 = 50;
+const G_COARSE: u16 = 51;
+const G_FINE: u16 = 52;
+const G_SAMPLE: u16 = 53;
+const G_MODES: u16 = 54;
+const G_SCALE: u16 = 56;
+const G_EXCLUSIVE: u16 = 57;
+const G_ROOT: u16 = 58;
+
+fn gi(g: &HashMap<u16, [u8; 2]>, op: u16) -> Option<i32> {
+    g.get(&op).map(|a| i16::from_le_bytes(*a) as i32)
+}
+fn grange(g: &HashMap<u16, [u8; 2]>, op: u16) -> Option<(u8, u8)> {
+    g.get(&op).map(|a| (a[0], a[1]))
+}
+
+impl Instrument {
+    /// One preset of a SoundFont (`preset` counts in bank/program order).
+    pub fn from_sf2(path: &Path, preset: usize) -> Result<Self, String> {
+        let f = Sf2::read(path, true)?;
+        let pi = f.order[preset.min(f.order.len() - 1)];
+        let ph = &f.phdr[pi];
+        let pzones = Sf2::zones(&f.pbag, &f.pgen, ph.bag, f.phdr[pi + 1].bag);
+        let pglobal = pzones.first().filter(|z| !z.contains_key(&G_INSTRUMENT)).cloned().unwrap_or_default();
+        let mut samples: Vec<Sample> = vec![];
+        let mut made: HashMap<usize, usize> = HashMap::new();
+        let mut zones = vec![];
+        for pz in pzones.iter().filter(|z| z.contains_key(&G_INSTRUMENT)) {
+            let ii = gi(pz, G_INSTRUMENT).unwrap_or(0) as usize;
+            if ii + 1 >= f.inst_bag.len() {
+                continue;
+            }
+            let izones = Sf2::zones(&f.ibag, &f.igen, f.inst_bag[ii], f.inst_bag[ii + 1]);
+            let iglobal = izones.first().filter(|z| !z.contains_key(&G_SAMPLE)).cloned().unwrap_or_default();
+            let (pk, pv) = (grange(pz, G_KEYS).or(grange(&pglobal, G_KEYS)).unwrap_or((0, 127)), grange(pz, G_VELS).or(grange(&pglobal, G_VELS)).unwrap_or((0, 127)));
+            for iz in izones.iter().filter(|z| z.contains_key(&G_SAMPLE)) {
+                let mut g = iglobal.clone();
+                g.extend(iz.iter().map(|(k, v)| (*k, *v)));
+                let si = gi(&g, G_SAMPLE).unwrap_or(0) as usize;
+                let Some(sh) = f.shdr.get(si) else { continue };
+                if sh.end <= sh.start || sh.end > f.smpl.len() {
+                    continue;
+                }
+                // preset-level values add to the instrument's
+                let add = |op: u16| gi(&g, op).unwrap_or(0) + gi(pz, op).or(gi(&pglobal, op)).unwrap_or(0);
+                let (ik, iv) = (grange(&g, G_KEYS).unwrap_or((0, 127)), grange(&g, G_VELS).unwrap_or((0, 127)));
+                let (lokey, hikey) = (ik.0.max(pk.0), ik.1.min(pk.1));
+                let (lovel, hivel) = (iv.0.max(pv.0).max(1), iv.1.min(pv.1));
+                if lokey > hikey || lovel > hivel {
+                    continue;
+                }
+                let start = (sh.start as i64 + gi(&g, G_START).unwrap_or(0) as i64 + gi(&g, G_START_COARSE).unwrap_or(0) as i64 * 32768).max(0) as usize;
+                let end = ((sh.end as i64 + gi(&g, G_END).unwrap_or(0) as i64 + gi(&g, G_END_COARSE).unwrap_or(0) as i64 * 32768) as usize).min(f.smpl.len());
+                if end <= start + 8 {
+                    continue;
+                }
+                let key = start * 31 + end;
+                let sidx = *made.entry(key).or_insert_with(|| {
+                    let data: Vec<f32> = f.smpl[start..end].iter().map(|&v| v as f32 / 32768.0).collect();
+                    let peak = data.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                    samples.push(Sample { ch: vec![data], rate: sh.rate.max(1) as f32, peak, smpl_root: None, smpl_loop: None });
+                    samples.len() - 1
+                });
+                let len = end - start;
+                let mut z = zone(sidx, len);
+                z.lokey = lokey;
+                z.hikey = hikey;
+                z.lovel = lovel;
+                z.hivel = hivel;
+                let root = gi(&g, G_ROOT).filter(|r| (0..128).contains(r)).unwrap_or(sh.pitch as i32);
+                let tune = add(G_COARSE) as f32 + (add(G_FINE) as f32 + sh.correction as f32) / 100.0;
+                z.root = root as f32 - tune;
+                z.keytrack = gi(&g, G_SCALE).unwrap_or(100) as f32 / 100.0;
+                // attenuation is in centibels; most players use 0.4 of the spec's figure
+                z.gain = 10f32.powf(-(add(G_ATTEN).max(0) as f32) * 0.4 / 200.0);
+                z.pan = (add(G_PAN) as f32 / 500.0).clamp(-1.0, 1.0);
+                let ls = (sh.loop_start as i64 + gi(&g, G_LOOP_START).unwrap_or(0) as i64 + gi(&g, G_LOOP_START_COARSE).unwrap_or(0) as i64 * 32768 - start as i64).max(0) as usize;
+                let le = ((sh.loop_end as i64 + gi(&g, G_LOOP_END).unwrap_or(0) as i64 + gi(&g, G_LOOP_END_COARSE).unwrap_or(0) as i64 * 32768 - start as i64).max(0) as usize).min(len);
+                z.loop_start = ls;
+                z.loop_end = le;
+                z.loop_mode = match gi(&g, G_MODES).unwrap_or(0) & 3 {
+                    1 if le > ls + 16 => LoopMode::Continuous,
+                    3 if le > ls + 16 => LoopMode::Sustain,
+                    _ => LoopMode::NoLoop,
+                };
+                let tc = |op: u16| (g.contains_key(&op) || pz.contains_key(&op)).then(|| 2f32.powf(add(op) as f32 / 1200.0).clamp(0.0005, 60.0));
+                z.env = Env {
+                    attack: tc(G_ATTACK),
+                    hold: tc(G_HOLD).unwrap_or(0.0),
+                    decay: tc(G_DECAY),
+                    sustain: (g.contains_key(&G_SUSTAIN) || pz.contains_key(&G_SUSTAIN)).then(|| 10f32.powf(-(add(G_SUSTAIN).clamp(0, 1440) as f32) / 200.0)),
+                    release: tc(G_RELEASE),
+                };
+                let ex = gi(&g, G_EXCLUSIVE).unwrap_or(0).max(0) as u32;
+                z.group = ex;
+                z.off_by = ex;
+                zones.push(z);
+            }
+        }
+        if zones.is_empty() {
+            return Err(format!("The preset {} has no samples", ph.name));
+        }
+        Ok(Self { name: ph.name.clone(), samples, zones })
+    }
+}
+
+#[cfg(test)]
+mod sf2_tests {
+    use super::*;
+
+    /// A tiny SoundFont: one preset, one instrument, one 440 Hz sample rooted at A4, looped.
+    fn write_sf2(path: &Path) {
+        let mut smpl: Vec<u8> = vec![];
+        let n = 48000;
+        for i in 0..n + 46 {
+            let v = if i < n { ((2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48000.0).sin() * 16000.0) as i16 } else { 0 };
+            smpl.extend_from_slice(&v.to_le_bytes());
+        }
+        let chunk = |id: &[u8], body: &[u8]| {
+            let mut v = id.to_vec();
+            v.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            v.extend_from_slice(body);
+            if body.len() % 2 == 1 {
+                v.push(0);
+            }
+            v
+        };
+        let list = |ty: &[u8], parts: Vec<Vec<u8>>| {
+            let mut body = ty.to_vec();
+            for p in parts {
+                body.extend(p);
+            }
+            chunk(b"LIST", &body)
+        };
+        let name = |s: &str| {
+            let mut v = s.as_bytes().to_vec();
+            v.resize(20, 0);
+            v
+        };
+        let mut phdr = vec![];
+        for (nm, prog, bag) in [("Test Sine", 0u16, 0u16), ("EOP", 0, 1)] {
+            phdr.extend(name(nm));
+            phdr.extend(prog.to_le_bytes());
+            phdr.extend(0u16.to_le_bytes());
+            phdr.extend(bag.to_le_bytes());
+            phdr.extend([0u8; 12]);
+        }
+        let bags = |v: &[(u16, u16)]| v.iter().flat_map(|(g, m)| [g.to_le_bytes(), m.to_le_bytes()].concat()).collect::<Vec<u8>>();
+        let gens = |v: &[(u16, i16)]| v.iter().flat_map(|(o, a)| [o.to_le_bytes(), a.to_le_bytes()].concat()).collect::<Vec<u8>>();
+        let mut inst = vec![];
+        inst.extend(name("Sine"));
+        inst.extend(0u16.to_le_bytes());
+        inst.extend(name("EOI"));
+        inst.extend(1u16.to_le_bytes());
+        let mut shdr = vec![];
+        shdr.extend(name("sine"));
+        for v in [0u32, n as u32, 1000, 1000 + 109 * 10, 48000] {
+            shdr.extend(v.to_le_bytes());
+        }
+        shdr.extend([69u8, 0]);
+        shdr.extend([0u8; 4]);
+        shdr.extend(name("EOS"));
+        shdr.extend([0u8; 26]);
+        let body = [
+            b"sfbk".to_vec(),
+            list(b"INFO", vec![chunk(b"ifil", &[2, 0, 1, 0])]),
+            list(b"sdta", vec![chunk(b"smpl", &smpl)]),
+            list(
+                b"pdta",
+                vec![
+                    chunk(b"phdr", &phdr),
+                    chunk(b"pbag", &bags(&[(0, 0), (1, 0)])),
+                    chunk(b"pmod", &[0u8; 10]),
+                    chunk(b"pgen", &gens(&[(G_INSTRUMENT, 0), (0, 0)])),
+                    chunk(b"inst", &inst),
+                    chunk(b"ibag", &bags(&[(0, 0), (3, 0)])),
+                    chunk(b"imod", &[0u8; 10]),
+                    chunk(b"igen", &gens(&[(G_MODES, 1), (G_RELEASE, -2400), (G_SAMPLE, 0), (0, 0)])),
+                    chunk(b"shdr", &shdr),
+                ],
+            ),
+        ]
+        .concat();
+        std::fs::write(path, chunk(b"RIFF", &body)).unwrap();
+    }
+
+    #[test]
+    fn a_soundfont_plays() {
+        let d = std::env::temp_dir().join(format!("ouro-sf2-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("Test.sf2");
+        write_sf2(&p);
+        assert_eq!(sf2_presets(&p).unwrap(), vec!["000:000 Test Sine"]);
+        let inst = Instrument::load(&p).unwrap();
+        assert_eq!(inst.zones.len(), 1);
+        let z = &inst.zones[0];
+        assert_eq!(z.root, 69.0);
+        assert_eq!(z.loop_mode, LoopMode::Continuous);
+        assert!((z.env.release.unwrap() - 0.25).abs() < 1e-3);
+        let mut s = Sampler::new(48000.0, Arc::new(inst));
+        s.midi(&[0x90, 81, 100]); // an octave up: 880 Hz
+        let ctx = Ctx::new(48000.0, 120.0);
+        let mut out = vec![];
+        for _ in 0..(48000 * 2 / 128) {
+            let (mut l, mut r) = (vec![0.0; 128], vec![0.0; 128]);
+            s.process(&mut l, &mut r, &ctx);
+            out.extend(l);
+        }
+        let w = &out[4800..43200];
+        let f = w.windows(2).filter(|x| x[0] <= 0.0 && x[1] > 0.0).count() as f32 / (w.len() as f32 / 48000.0);
+        assert!((f - 880.0).abs() < 12.0, "got {f}");
+        // the loop keeps it going after the sample's one second
+        assert!(out[72000..90000].iter().any(|v| v.abs() > 0.05));
     }
 }

@@ -140,11 +140,22 @@ pub fn build_with(kind: &str, file: Option<&str>, params: &std::collections::BTr
         }
         "sampler" => {
             let f = file.ok_or("Pick a sound first")?;
-            let inst = crate::sampler::Instrument::load(&env.library.join(f))?;
+            let path = env.library.join(f);
+            let mut specs = crate::sampler::Sampler::specs();
+            // a SoundFont holds many presets: pick one (that rebuilds the pedal)
+            let inst = if f.to_lowercase().ends_with(".sf2") {
+                let names = crate::sampler::sf2_presets(&path)?;
+                let pick = (params.get("preset").copied().unwrap_or(0.0).max(0.0) as usize).min(names.len() - 1);
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                specs.push(ParamSpec::choice("preset", "Preset", &refs, pick).rebuilds());
+                crate::sampler::Instrument::from_sf2(&path, pick)?
+            } else {
+                crate::sampler::Instrument::load(&path)?
+            };
             let name = inst.name.clone();
             let n = inst.zones.len();
             let s = crate::sampler::Sampler::new(sr, std::sync::Arc::new(inst));
-            Built { pedal: Box::new(s), specs: crate::sampler::Sampler::specs(), name, tuner: None, note: (n == 0).then(|| "This sound has no samples".to_string()) }
+            Built { pedal: Box::new(s), specs, name, tuner: None, note: (n == 0).then(|| "This sound has no samples".to_string()) }
         }
         "tuner" => {
             let (t, tap) = Tuner::new(sr);
