@@ -2401,8 +2401,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ouroboros-sampler"
+version = "0.1.0"
+dependencies = [
+ "nih_plug",
+ "nih_plug_egui",
+ "ouroboros-pedals",
+ "parking_lot 0.12.5",
+]
+
+[[package]]
 name = "ouroboros-studio"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "axum",
  "cpal",

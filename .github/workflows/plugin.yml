@@ -1,5 +1,5 @@
-# The suite's plugins from this repository (Ouroboros Pedalboard and Ouroboros
-# Vocal Booth): built and checked with the CLAP validator on Linux, and built
+# The suite's plugins from this repository (Ouroboros Pedalboard, Ouroboros
+# Vocal Booth and Ouroboros Sampler): built and checked with the CLAP validator on Linux, and built
 # for macOS (Apple Silicon and Intel in one) as a CLAP, a VST3 and a standalone
 # app. Each macOS zip is kept as a build artifact, and attached to the release
 # when a v* tag is pushed. Another plugin is one more line in the matrix.
@@ -23,6 +23,7 @@ jobs:
         plugin:
           - { package: ouroboros-pedalboard, name: "Ouroboros Pedalboard", dir: plugin, zip: Ouroboros-Pedalboard }
           - { package: ouroboros-vocal-booth, name: "Ouroboros Vocal Booth", dir: vocalbooth, zip: Ouroboros-Vocal-Booth }
+          - { package: ouroboros-sampler, name: "Ouroboros Sampler", dir: sampler, zip: Ouroboros-Sampler }
     name: linux (${{ matrix.plugin.name }})
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +56,7 @@ jobs:
         plugin:
           - { package: ouroboros-pedalboard, name: "Ouroboros Pedalboard", dir: plugin, zip: Ouroboros-Pedalboard }
           - { package: ouroboros-vocal-booth, name: "Ouroboros Vocal Booth", dir: vocalbooth, zip: Ouroboros-Vocal-Booth }
+          - { package: ouroboros-sampler, name: "Ouroboros Sampler", dir: sampler, zip: Ouroboros-Sampler }
     name: macos (${{ matrix.plugin.name }})
     env:
       NAME: ${{ matrix.plugin.name }}

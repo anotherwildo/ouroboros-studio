@@ -2,7 +2,7 @@
 # Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
 # (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
-%global fallback_version 0.8.0
+%global fallback_version 0.9.0
 %global debug_package %{nil}
 
 Name:           ouroboros-studio
@@ -65,7 +65,7 @@ Recommends:     akai-configurator
 
 %description -n ouroboros-suite
 Installs every member of the Ouroboros suite in one go: the Ouroboros looper,
-Ouroboros Studio with the Pedalboard and Vocal Booth apps and plugins, the
+Ouroboros Studio with the Pedalboard, Vocal Booth and Sampler apps and plugins, the
 Ouroboros Synth, BeatPad and its plugin, MIDI Bridge, TAE Control and its
 plugin, and the controller configurator. Each app keeps updating on its own.
 
@@ -74,7 +74,7 @@ plugin, and the controller configurator. Each app keeps updating on its own.
 
 %build
 export CARGO_HOME=$PWD/.cargo-home
-cargo build --release --locked -p ouroboros-studio -p ouroboros-pedalboard -p ouroboros-vocal-booth
+cargo build --release --locked -p ouroboros-studio -p ouroboros-pedalboard -p ouroboros-vocal-booth -p ouroboros-sampler
 
 %install
 install -Dpm 0755 target/release/ouroboros-studio %{buildroot}%{_bindir}/ouroboros-studio
@@ -88,14 +88,19 @@ install -Dpm 0755 target/release/libouroboros_vocal_booth.so "%{buildroot}%{_pre
 mkdir -p "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Vocal Booth.vst3/Contents/x86_64-linux"
 ln -s "../../../../clap/Ouroboros Vocal Booth.clap" \
     "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Vocal Booth.vst3/Contents/x86_64-linux/Ouroboros Vocal Booth.so"
-for app in ouroboros-studio ouroboros-pedalboard ouroboros-vocal-booth; do
+install -Dpm 0755 target/release/ouroboros_sampler %{buildroot}%{_bindir}/ouroboros-sampler
+install -Dpm 0755 target/release/libouroboros_sampler.so "%{buildroot}%{_prefix}/lib/clap/Ouroboros Sampler.clap"
+mkdir -p "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Sampler.vst3/Contents/x86_64-linux"
+ln -s "../../../../clap/Ouroboros Sampler.clap" \
+    "%{buildroot}%{_prefix}/lib/vst3/Ouroboros Sampler.vst3/Contents/x86_64-linux/Ouroboros Sampler.so"
+for app in ouroboros-studio ouroboros-pedalboard ouroboros-vocal-booth ouroboros-sampler; do
     install -Dpm 0644 data/$app.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/$app.svg
     desktop-file-install --dir=%{buildroot}%{_datadir}/applications data/$app.desktop
 done
 
 %check
 export CARGO_HOME=$PWD/.cargo-home
-cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ouroboros-pedalboard -p ouroboros-vocal-booth
+cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ouroboros-pedalboard -p ouroboros-vocal-booth -p ouroboros-sampler -p ouroboros-sampler
 
 %files
 %license LICENSE
@@ -103,23 +108,32 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %{_bindir}/ouroboros-studio
 %{_bindir}/ouroboros-pedalboard
 %{_bindir}/ouroboros-vocal-booth
+%{_bindir}/ouroboros-sampler
 %dir %{_prefix}/lib/clap
 "%{_prefix}/lib/clap/Ouroboros Pedalboard.clap"
 "%{_prefix}/lib/clap/Ouroboros Vocal Booth.clap"
+"%{_prefix}/lib/clap/Ouroboros Sampler.clap"
 %dir %{_prefix}/lib/vst3
 "%{_prefix}/lib/vst3/Ouroboros Pedalboard.vst3"
 "%{_prefix}/lib/vst3/Ouroboros Vocal Booth.vst3"
+"%{_prefix}/lib/vst3/Ouroboros Sampler.vst3"
 %{_datadir}/applications/ouroboros-studio.desktop
 %{_datadir}/applications/ouroboros-pedalboard.desktop
 %{_datadir}/applications/ouroboros-vocal-booth.desktop
+%{_datadir}/applications/ouroboros-sampler.desktop
 %{_datadir}/icons/hicolor/scalable/apps/ouroboros-studio.svg
 %{_datadir}/icons/hicolor/scalable/apps/ouroboros-pedalboard.svg
 %{_datadir}/icons/hicolor/scalable/apps/ouroboros-vocal-booth.svg
+%{_datadir}/icons/hicolor/scalable/apps/ouroboros-sampler.svg
 
 %files -n ouroboros-suite
 %license LICENSE
 
 %changelog
+* Wed Dec 23 2026 anotherwildo - 0.9.0-1
+- SoundFonts (.sf2) in the Sampler, with a preset chooser
+- Ouroboros Sampler: the Sampler as an app and a CLAP/VST3 instrument plugin for any DAW
+
 * Wed Dec 23 2026 anotherwildo - 0.8.0-1
 - Compose: tracks, patterns and linked clips, a piano roll with velocity, loop, metronome, recording from MIDI, MIDI file import and export; the sequencer plays the Samplers on the sample and hardware synths through the MIDI outputs
 - Sound library and Sampler: SFZ instruments, folders of WAV recordings named by note (with velocity layers), single WAVs; on-screen and computer-key playing; MIDI notes now reach instruments on the boards

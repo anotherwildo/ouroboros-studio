@@ -3,3 +3,6 @@ name = "Ouroboros Pedalboard"
 
 [ouroboros-vocal-booth]
 name = "Ouroboros Vocal Booth"
+
+[ouroboros-sampler]
+name = "Ouroboros Sampler"
