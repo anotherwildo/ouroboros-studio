@@ -36,7 +36,8 @@ pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()>
         .route("/", get(|| async { Html(PAGE) }))
         .route("/api/state", get(state))
         .route("/api/action", post(action))
-        .route("/api/upload", post(upload))
+        .route("/api/upload", post(upload).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
+        .route("/api/sound_preview", get(sound_preview))
         .route("/api/wave", get(wave))
         .route("/api/wave.wav", get(wave_wav))
         .route("/api/wave_import", post(wave_import).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
@@ -65,20 +66,58 @@ async fn action(State(s): State<Shared>, Json(a): Json<Value>) -> impl IntoRespo
 struct Up {
     kind: String,
     name: String,
+    /// Sounds: the instrument folder to put the file in ("My Piano").
+    #[serde(default)]
+    folder: Option<String>,
+}
+
+fn clean(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric() || " -_.#".contains(*c)).collect::<String>().trim().trim_matches('.').to_string()
+}
+
+#[derive(Deserialize)]
+struct PreviewQ {
+    file: String,
+}
+
+/// A sample from a sound, for the library's preview button.
+async fn sound_preview(State(s): State<Shared>, Query(q): Query<PreviewQ>) -> impl IntoResponse {
+    let home = s.lock().home.clone();
+    let root = home.join("sounds");
+    let p = home.join(&q.file);
+    let ok = !q.file.contains("..") && q.file.starts_with("sounds/");
+    let wav = ok.then(|| ouroboros_pedals::sampler::preview_sample(&p)).flatten().filter(|w| w.starts_with(&root));
+    match wav.and_then(|w| std::fs::read(w).ok()) {
+        Some(b) => (StatusCode::OK, [(axum::http::header::CONTENT_TYPE, "audio/wav")], b),
+        None => (StatusCode::NOT_FOUND, [(axum::http::header::CONTENT_TYPE, "text/plain")], b"no preview".to_vec()),
+    }
 }
 
 /// Save an uploaded capture (.nam) or IR (.wav) into the library.
 async fn upload(State(s): State<Shared>, Query(q): Query<Up>, body: Bytes) -> impl IntoResponse {
+    let lower = q.name.to_lowercase();
     let (dir, ext) = match q.kind.as_str() {
-        "nam" => ("nam", "nam"),
-        "ir" => ("irs", "wav"),
-        _ => return (StatusCode::BAD_REQUEST, "kind must be nam or ir".to_string()),
+        "nam" => ("nam".to_string(), "nam"),
+        "ir" => ("irs".to_string(), "wav"),
+        // a sound: a WAV or an SFZ, loose or in an instrument folder
+        "sound" => {
+            let ext = if lower.ends_with(".sfz") { "sfz" } else if lower.ends_with(".wav") { "wav" } else { return (StatusCode::BAD_REQUEST, "Sounds are WAV or SFZ files".to_string()) };
+            let folder = q.folder.as_deref().map(clean).filter(|f| !f.is_empty());
+            let dir = match folder {
+                Some(f) => format!("sounds/{f}"),
+                None => "sounds".to_string(),
+            };
+            let _ = std::fs::create_dir_all(s.lock().home.join(&dir));
+            (dir, ext)
+        }
+        _ => return (StatusCode::BAD_REQUEST, "kind must be nam, ir or sound".to_string()),
     };
+    let dir = dir.as_str();
     let base: String = std::path::Path::new(&q.name)
         .file_stem()
-        .map(|x| x.to_string_lossy().chars().filter(|c| c.is_alphanumeric() || " -_.".contains(*c)).collect())
+        .map(|x| x.to_string_lossy().chars().filter(|c| c.is_alphanumeric() || " -_.#".contains(*c)).collect())
         .unwrap_or_default();
-    if base.trim().is_empty() || body.len() > 64 << 20 {
+    if base.trim().is_empty() || body.len() > 200 << 20 {
         return (StatusCode::BAD_REQUEST, "bad file".to_string());
     }
     let mut st = s.lock();
@@ -199,7 +238,7 @@ async fn client(sock: WebSocket, s: Shared) {
 // The page's Tutor panel: a local AI (Ollama) that teaches how to use the
 // studio from the README and this map of the page. Optional; see tutor.rs.
 
-const TUTOR_MAP: &str = "- Header: Ouroboros Studio, the room tabs (one room per instrument, + adds a room), the MIDI button (MIDI routes), Tempo with Tap, the Out meters and the connection status\n- Each room: its pedalboard (reorderable chain of pedals, amps/cabs and plugins), the acoustic space, and its loops\n- Bottom dock: the expression pedal, the pedal tabs (one per expression pedal, + adds one) and their targets\n- Uploads: captures (NAM) and IRs can be uploaded from the page";
+const TUTOR_MAP: &str = "- Header: Ouroboros Studio, the room tabs (one room per instrument, + adds a room), the Sounds button (the sound library: instruments for the Sampler pedal, made from SFZ files or WAV recordings named by note), the MIDI button (MIDI routes), Tempo with Tap, the Out meters and the connection status\n- Each room: its pedalboard (reorderable chain of pedals, amps/cabs and plugins), the acoustic space, and its loops\n- Bottom dock: the expression pedal, the pedal tabs (one per expression pedal, + adds one) and their targets\n- Uploads: captures (NAM) and IRs can be uploaded from the page";
 
 #[derive(Deserialize)]
 struct TutorTurn {

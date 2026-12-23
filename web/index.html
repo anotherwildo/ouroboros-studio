@@ -302,6 +302,21 @@ header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font
   .pedal.big{width:100%;max-width:500px;padding:14px 12px 12px}
   .pedal.big .knobs.main .knob svg{width:48px;height:48px}
 }
+
+/* sound library and the Sampler's keyboard */
+.pedal.wide{width:340px}
+.pedal.wide .knobs{grid-template-columns:repeat(6,1fr)}
+.soundlist{display:flex;flex-direction:column;gap:6px;margin-top:10px;max-height:46vh;overflow:auto}
+.sound{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:8px;background:#13110f;border:1px solid #000}
+.sound .sname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{font-size:9px;font-weight:700;letter-spacing:.1em;padding:2px 6px;border-radius:4px;background:#2b241d;color:var(--accent);border:1px solid #4a3c2b}
+.kbwrap{margin-top:8px}
+.kbbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.kb{position:relative;display:flex;height:72px;border-radius:4px;overflow:hidden;box-shadow:0 3px 6px #0008;border:1px solid #000;touch-action:none;user-select:none}
+.kb .wk{flex:1;background:linear-gradient(180deg,#f3efe6,#d9d3c6);border-right:1px solid #8a8378;display:flex;align-items:flex-end;justify-content:center;font-size:8px;color:#555;padding-bottom:3px;cursor:pointer}
+.kb .wk.down{background:linear-gradient(180deg,#ffd08a,#f2a541)}
+.kb .bk{position:absolute;top:0;width:6.6%;height:58%;background:linear-gradient(180deg,#2a2622,#0d0c0b);border-radius:0 0 3px 3px;box-shadow:0 2px 3px #000a;z-index:2;cursor:pointer}
+.kb .bk.down{background:linear-gradient(180deg,#a86a1a,#f2a541)}
 </style>
 </head>
 <body>
@@ -315,6 +330,7 @@ header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font
   <div class="spacer"></div>
   <button id="tutorBtn" title="Learn the studio with a local AI tutor (Ollama)" hidden>Tutor</button>
   <button id="jamBtn" title="Jam with other players: each partner can be a room's input">Jam</button>
+  <button id="soundsBtn" title="Your sound library: instruments for the Sampler">Sounds</button>
   <button id="midiBtn" title="MIDI routes">MIDI</button>
   <span class="small">Tempo</span><input type="number" id="tempo" min="20" max="300" style="width:70px"><button id="tap">Tap</button>
   <span class="small">Master</span><select id="masterOut" title="The interface outputs the master mix goes to"></select><span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
@@ -605,7 +621,7 @@ function pedal(R, s, index) {
   const e = entry(s.kind);
   if (e.machines) return bigPedal(R, s);
   const color = e.color || "#444";
-  const p = el("div", {class: "pedal" + (isLight(color) ? " light" : ""), style: {background: `linear-gradient(160deg, ${color}, ${shade(color, -28)})`}, "data-id": s.id});
+  const p = el("div", {class: "pedal" + (isLight(color) ? " light" : "") + (s.kind === "sampler" ? " wide" : ""), style: {background: `linear-gradient(160deg, ${color}, ${shade(color, -28)})`}, "data-id": s.id});
   const sw = S.switches.find(x => x.room === R.id && x.slot === s.id);
   p.append(el("div", {class: "top"},
     el("span", {class: "grip", title: "Drag to reorder", onpointerdown: ev => startDrag(ev, R, s, p)}, "⠿"),
@@ -618,6 +634,10 @@ function pedal(R, s, index) {
     const list = e.needs === "nam" ? S.library.nam : S.library.irs;
     p.append(el("select", {class: "chooser", onchange: ev => send({type: "set_file", room: R.id, id: s.id, file: ev.target.value})},
       list.map(f => el("option", {value: f, selected: f === s.file}, f.replace(/^(nam|irs)\//, "")))));
+  }
+  if (e.needs === "sound") {
+    p.append(el("select", {class: "chooser", title: "The sound it plays", onchange: ev => send({type: "set_file", room: R.id, id: s.id, file: ev.target.value})},
+      S.library.sounds.map(f => el("option", {value: f, selected: f === s.file}, soundName(f)))));
   }
   if (s.kind === "tuner") {
     p.append(el("div", {class: "tuner"}, el("div", {class: "n", id: `tn-${s.id}`}, "–"),
@@ -636,6 +656,9 @@ function pedal(R, s, index) {
     const ins = Math.round(s.values[0]);
     const shared = S.rooms.flatMap(r => r.slots.map(x => [r, x])).filter(([r, x]) => x.kind === "outboard" && x.id !== s.id && Math.round(x.values[0]) === ins);
     if (shared.length) p.append(el("div", {class: "note"}, `Insert ${ins + 1} is also used in ${shared.map(([r, x]) => r.name).join(", ")}; both go through the same gear.`));
+  }
+  if (s.kind === "sampler") {
+    p.append(keyboard(R, s), el("div", {class: "note", id: `sv-${s.id}`}, "Play your MIDI keyboard, these keys, or your computer keys (A W S E D…)"));
   }
   if (s.kind === "tae" && S.tae) p.append(el("div", {class: "note"}, S.tae.message || S.tae.state));
   if (s.note) p.append(el("div", {class: "note"}, s.note));
@@ -815,6 +838,10 @@ function live() {
       set(`gr-${s.id}`, rd.reduction_db / 20 * 100);
       const led = document.getElementById(`led-${s.id}`);
       if (led && s.on && /wah|env_filter|mod:|mercury|volume|tremolo|drums/.test(s.kind)) led.style.opacity = .35 + .65 * rd.activity;
+      if (s.kind === "sampler" && rd.value !== null && rd.value !== undefined) {
+        const e = document.getElementById(`sv-${s.id}`);
+        if (e && rd.value > 0) e.textContent = `Playing: ${rd.value} voice${rd.value === 1 ? "" : "s"}`;
+      }
       if (s.kind === "outboard") {
         const e = document.getElementById(`ob-${s.id}`);
         if (e && rd.value !== null && rd.value !== undefined) {
@@ -1130,6 +1157,7 @@ function openCatalog(roomId) {
   const choose = e => {
     if (e.needs === "nam" || e.needs === "ir") return pickFile(roomId, e);
     if (e.needs === "lv2") return pickPlugin(roomId);
+    if (e.needs === "sound") return openSounds(roomId);
     send({type: "add_pedal", room: roomId, kind: e.id}); closeSheet();
   };
   q.oninput = draw; draw();
@@ -1337,6 +1365,118 @@ $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") midiOp
 // ---------------------------------------------------------------- tempo
 $("#tempo").onchange = e => send({type: "tempo", bpm: +e.target.value});
 let taps = [];
+
+// ------------------------------------------------------------- the sound library
+function soundName(f) { return f.replace(/^sounds\//, "").replace(/\.(sfz|wav)$/i, ""); }
+function soundKind(f) { return /\.sfz$/i.test(f) ? "SFZ" : /\.wav$/i.test(f) ? "WAV" : "Folder"; }
+
+let previewAudio = null;
+function openSounds(addTo) {
+  const R = S.rooms.find(r => r.id === (addTo || room));
+  const q = el("input", {type: "text", placeholder: "Search your sounds…", style: {width: "100%"}});
+  const body = el("div", {class: "soundlist"});
+  const draw = () => {
+    body.innerHTML = "";
+    const t = q.value.toLowerCase();
+    const list = S.library.sounds.filter(f => !t || f.toLowerCase().includes(t));
+    if (!list.length) body.append(el("div", {class: "small", style: {padding: "12px 0"}}, S.library.sounds.length ? "Nothing matches." : "No sounds yet. Make an instrument from your recordings below, or copy SFZ libraries into your sounds folder."));
+    for (const f of list) {
+      const parts = soundName(f).split("/");
+      body.append(el("div", {class: "sound"},
+        el("span", {class: "badge"}, soundKind(f)),
+        el("span", {class: "sname"}, el("b", {}, parts.pop()), parts.length ? el("span", {class: "small"}, " " + parts.join(" / ")) : null),
+        el("button", {class: "mini", title: "Hear it", onclick: () => {
+          if (previewAudio) previewAudio.pause();
+          previewAudio = new Audio(`/api/sound_preview?file=${encodeURIComponent(f)}`);
+          previewAudio.play().catch(() => toast("No preview for this sound"));
+        }}, "▶ Hear"),
+        R ? el("button", {class: "mini primary", onclick: () => { send({type: "add_pedal", room: R.id, kind: "sampler", file: f}); closeSheet(); toast(`Added ${parts.length ? parts[parts.length - 1] : soundName(f)} to ${R.name}`); }}, `Add to ${R.name}`) : null));
+    }
+  };
+  q.oninput = draw; draw();
+  // an instrument from your own recordings: one WAV per note
+  const folder = el("input", {type: "text", placeholder: "Instrument name, e.g. My Telecaster"});
+  const multi = el("input", {type: "file", accept: ".wav", multiple: true, style: {display: "none"}, onchange: async ev => {
+    const name = folder.value.trim();
+    if (!name) { toast("Name the instrument first"); return; }
+    let n = 0;
+    for (const f of ev.target.files) {
+      const r = await fetch(`/api/upload?kind=sound&folder=${encodeURIComponent(name)}&name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+      if (r.ok) n++; else toast(await r.text());
+    }
+    toast(`${name}: ${n} sample${n === 1 ? "" : "s"} added`);
+    setTimeout(() => openSounds(addTo), 600);
+  }});
+  const single = el("input", {type: "file", accept: ".wav,.sfz", multiple: true, style: {display: "none"}, onchange: async ev => {
+    for (const f of ev.target.files) {
+      const r = await fetch(`/api/upload?kind=sound&name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+      if (!r.ok) toast(await r.text());
+    }
+    setTimeout(() => openSounds(addTo), 600);
+  }});
+  sheet(
+    el("div", {style: {display: "flex", gap: "8px", alignItems: "center", marginBottom: "8px"}}, el("h3", {style: {margin: 0, flex: 1}}, addTo ? "Pick a sound for the Sampler" : "Sounds"), el("button", {onclick: closeSheet}, "Close")),
+    q, body,
+    el("div", {class: "param", style: {marginTop: "14px"}},
+      el("b", {}, "Make an instrument from your recordings"),
+      el("p", {class: "small", style: {margin: "4px 0 8px"}}, "Record one note per WAV and name each file by its note: C3.wav, F#3.wav, Bb3.wav… The Sampler fills in the notes between. Several takes of the same note become velocity layers, softest to loudest."),
+      el("div", {style: {display: "flex", gap: "8px", flexWrap: "wrap"}}, folder, el("button", {onclick: () => multi.click()}, "Choose WAVs…"), multi)),
+    el("div", {class: "param", style: {marginTop: "10px"}},
+      el("b", {}, "Add a single WAV or an SFZ"), " ", el("button", {class: "mini", onclick: () => single.click()}, "Choose…"), single,
+      el("p", {class: "small", style: {margin: "6px 0 0"}}, "For a whole SFZ library (an .sfz with its samples folder), unzip it into your sounds folder: ", el("code", {}, (S.library.home || "") + "/sounds"))));
+  setTimeout(() => q.focus(), 50);
+}
+$("#soundsBtn").onclick = () => openSounds(null);
+
+// an on-screen keyboard for a Sampler: two octaves, shift with ◀ ▶
+const kbOct = {};
+const kbHeld = new Set();
+function noteOn(n, vel = 100) { if (kbHeld.has(n)) return; kbHeld.add(n); send({type: "note", note: n, vel, on: true}); document.querySelectorAll(`[data-note="${n}"]`).forEach(k => k.classList.add("down")); }
+function noteOff(n) { if (!kbHeld.delete(n)) return; send({type: "note", note: n, on: false}); document.querySelectorAll(`[data-note="${n}"]`).forEach(k => k.classList.remove("down")); }
+function keyboard(R, s) {
+  const base = kbOct[s.id] ?? 48;
+  const wrap = el("div", {class: "kbwrap"});
+  const keys = el("div", {class: "kb"});
+  const whites = [0, 2, 4, 5, 7, 9, 11], blacks = {1: 0, 3: 1, 6: 3, 8: 4, 10: 5};
+  const press = (k, n) => {
+    k.addEventListener("pointerdown", ev => { ev.preventDefault(); k.setPointerCapture(ev.pointerId); noteOn(n, Math.round(60 + 60 * Math.min(1, ev.offsetY / k.clientHeight))); });
+    k.addEventListener("pointerup", () => noteOff(n));
+    k.addEventListener("pointercancel", () => noteOff(n));
+  };
+  for (let o = 0; o < 2; o++) for (const w of whites) {
+    const n = base + o * 12 + w;
+    const k = el("div", {class: "wk" + (kbHeld.has(n) ? " down" : ""), "data-note": n, title: noteName(n)}, w === 0 ? el("span", {}, noteName(n)) : null);
+    press(k, n); keys.append(k);
+  }
+  for (let o = 0; o < 2; o++) for (const [b, after] of Object.entries(blacks)) {
+    const n = base + o * 12 + +b;
+    const k = el("div", {class: "bk" + (kbHeld.has(n) ? " down" : ""), "data-note": n, style: {left: `calc(${(o * 7 + after + 1) * 100 / 14}% - 3.3%)`}});
+    press(k, n); keys.append(k);
+  }
+  const shift = d => { kbOct[s.id] = Math.max(0, Math.min(108, base + d * 12)); render(); };
+  wrap.append(el("div", {class: "kbbar"},
+    el("button", {class: "mini", onclick: () => shift(-1)}, "◀ Octave"),
+    el("span", {class: "small", style: {color: "inherit"}}, `${noteName(base)}–${noteName(base + 23)}`),
+    el("button", {class: "mini", onclick: () => shift(1)}, "Octave ▶")), keys);
+  return wrap;
+}
+function noteName(n) { return ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][n % 12] + (Math.floor(n / 12) - 1); }
+// computer keys play the room's Sampler: A W S E D F T G Y H U J K (O and L go on), Z/X change octave
+const KEYMAP = "awsedftgyhujkolp;'";
+let kbBase = 60;
+function samplerHere() { const R = S && S.rooms.find(r => r.id === room); return R && R.slots.find(x => x.kind === "sampler"); }
+window.addEventListener("keydown", ev => {
+  if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const t = ev.target; if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+  if (document.querySelector(".sheet.open") || document.querySelector(".wave.open") || !samplerHere()) return;
+  const k = ev.key.toLowerCase();
+  if (k === "z" || k === "x") { kbBase = Math.max(12, Math.min(108, kbBase + (k === "z" ? -12 : 12))); toast(`Computer keys from ${noteName(kbBase)}`); return; }
+  const i = KEYMAP.indexOf(k); if (i < 0) return;
+  ev.preventDefault(); noteOn(kbBase + i);
+});
+window.addEventListener("keyup", ev => { const i = KEYMAP.indexOf(ev.key.toLowerCase()); if (i >= 0) noteOff(kbBase + i); });
+window.addEventListener("blur", () => { for (const n of [...kbHeld]) noteOff(n); });
+
 function tapTempo() {
   if (S && S.clock && S.clock.follow) { toast("The tempo follows MIDI clock"); return; }
   const now = performance.now(); taps = taps.filter(t => now - t < 2500); taps.push(now);

@@ -231,6 +231,8 @@ pub enum Cmd {
     Space { room: u32, slot: Option<Box<Slot>> },
     /// What runs after a room's pedals (its loop tracks), or none.
     Stage { room: u32, stage: Option<Box<dyn RoomStage>> },
+    /// A MIDI message from the page (the on-screen keyboard, the composer).
+    Midi([u8; 3]),
 }
 
 pub enum Msg {
@@ -489,6 +491,10 @@ impl Engine {
             Cmd::Follow(on) => self.clock.follow = on,
             Cmd::TapCc(cc) => self.clock.tap_cc = cc,
             Cmd::Master(v) => self.master.target = v,
+            Cmd::Midi(m) => {
+                let n = if m[0] & 0xF0 == 0xC0 || m[0] & 0xF0 == 0xD0 { 2 } else { 3 };
+                self.midi(&m[..n]);
+            }
             Cmd::Stage { room, mut stage } => {
                 if let Some(r) = self.room(room) {
                     std::mem::swap(&mut r.stage, &mut stage);
@@ -502,9 +508,16 @@ impl Engine {
 
     fn midi(&mut self, m: &[u8]) {
         self.clock.midi(m);
+        let voice = !m.is_empty() && (0x80..0xF0).contains(&m[0]);
         for r in self.rooms.iter_mut() {
             if let Some(st) = r.stage.as_mut() {
                 st.midi(m);
+            }
+            // notes, bends and controllers go to instruments on the boards
+            if voice {
+                for s in r.slots.iter_mut() {
+                    s.pedal.midi(m);
+                }
             }
         }
         if m.len() < 3 || m[0] & 0xF0 != 0xB0 {

@@ -36,6 +36,7 @@ fn e(id: &str, name: &str, category: &'static str, needs: &'static str, color: &
 pub fn entries() -> Vec<Entry> {
     let mut v = vec![
         e("drums", "Drums (BeatPad)", "Instruments", "", "#c0392b", "BeatPad's drum machine: patterns and kits in time with the studio"),
+        e("sampler", "Sampler", "Instruments", "sound", "#3a3226", "Plays a sound from your library (SFZ, a WAV, or a folder of WAVs) from your MIDI keyboard"),
         e("tuner", "Tuner", "Utility", "", "#2b2f36", "Chromatic tuner; mutes while you tune"),
         e("gate", "Noise gate", "Dynamics", "", "#3a3f47", "Cuts hiss and hum between notes"),
         e("compressor", "Compressor", "Dynamics", "", "#1f6f8b", "Pedal compressor with blend"),
@@ -136,6 +137,14 @@ pub fn build_with(kind: &str, file: Option<&str>, params: &std::collections::BTr
         "drums" => {
             let (d, specs) = crate::drums::Drums::new(sr, params)?;
             plain(Box::new(d), specs, "Drums")
+        }
+        "sampler" => {
+            let f = file.ok_or("Pick a sound first")?;
+            let inst = crate::sampler::Instrument::load(&env.library.join(f))?;
+            let name = inst.name.clone();
+            let n = inst.zones.len();
+            let s = crate::sampler::Sampler::new(sr, std::sync::Arc::new(inst));
+            Built { pedal: Box::new(s), specs: crate::sampler::Sampler::specs(), name, tuner: None, note: (n == 0).then(|| "This sound has no samples".to_string()) }
         }
         "tuner" => {
             let (t, tap) = Tuner::new(sr);
