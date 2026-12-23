@@ -131,6 +131,9 @@ pub struct Session {
     pub tempo: f64,
     pub master: f32,
     pub next_id: u32,
+    /// The composer's song.
+    #[serde(default)]
+    pub song: crate::compose::Song,
 }
 
 
@@ -184,6 +187,11 @@ pub struct Studio {
     clip: Option<Vec<f32>>,
     /// Each loop's earlier versions, newest last, for the editor's Undo.
     wave_undo: HashMap<(u32, usize), Vec<(std::sync::Arc<Vec<f32>>, f64)>>,
+    /// The composer: recording, notes being held while recording, and where the song is.
+    pub recording: bool,
+    rec_open: HashMap<(u8, u8), (f64, u8)>,
+    preview_off: Vec<(std::time::Instant, u8, u8)>,
+    pub seq: (bool, f64),
 }
 
 /// Undo steps kept per loop.
@@ -195,7 +203,7 @@ fn key(room: u32, id: u32) -> String {
 
 impl Studio {
     pub fn new(sr: f32, max_block: usize, home: PathBuf, remote: Remote, autosave: bool) -> Self {
-        for d in ["nam", "irs", "sounds", "presets/boards", "presets/pedals"] {
+        for d in ["nam", "irs", "sounds", "songs", "presets/boards", "presets/pedals"] {
             let _ = std::fs::create_dir_all(home.join(d));
         }
         let mut st = Self {
@@ -215,6 +223,7 @@ impl Studio {
                 tempo: 120.0,
                 master: 1.0,
                 next_id: 1,
+                song: Default::default(),
             },
             sr,
             max_block,
@@ -236,6 +245,10 @@ impl Studio {
             jam: None,
             clip: None,
             wave_undo: HashMap::new(),
+            recording: false,
+            rec_open: HashMap::new(),
+            preview_off: vec![],
+            seq: (false, 0.0),
         };
         let saved = st.home.join("session.json");
         let text = std::fs::read_to_string(&saved).ok();
@@ -425,6 +438,7 @@ impl Studio {
         self.s.pedals.truncate(board::PEDALS);
         self.send_pedals();
         self.send_clock();
+        self.send_song();
         // back into the jam the studio was in
         if self.s.jam.on && self.autosave {
             if let Err(e) = self.jam_join() {
@@ -1316,6 +1330,70 @@ impl Studio {
             "load_board" => self.load_board(room, &s("name").unwrap_or_default())?,
             "save_pedal_preset" => self.save_pedal_preset(room, id, &s("name").unwrap_or_default())?,
             "load_pedal_preset" => self.load_pedal_preset(room, id, &s("name").unwrap_or_default())?,
+            // the composer: the page sends the whole song after each edit
+            "song" => {
+                let mut song: crate::compose::Song = serde_json::from_value(a.get("song").cloned().unwrap_or(Value::Null)).map_err(|e| format!("Bad song: {e}"))?;
+                song.rev = song.rev.max(self.s.song.rev) + 1;
+                self.s.song = song;
+                self.send_song();
+                self.changed();
+            }
+            "transport" => {
+                let play = a.get("play").and_then(|v| v.as_bool()).unwrap_or(false);
+                let from = a.get("from").and_then(|v| v.as_f64());
+                if !play && self.seq.0 {
+                    self.close_takes(self.seq.1);
+                }
+                self.remote.send(Cmd::Transport { play, from });
+                if let Some(b) = from {
+                    self.seq.1 = b;
+                }
+            }
+            "record" => {
+                self.recording = a.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+                if !self.recording && !self.rec_open.is_empty() {
+                    self.close_takes(self.seq.1);
+                }
+                self.remote.send(Cmd::SeqOpts { recording: self.recording, metronome: self.s.song.metronome });
+                self.changed();
+            }
+            "song_new" => {
+                let rev = self.s.song.rev + 1;
+                self.s.song = crate::compose::Song { rev, ..Default::default() };
+                self.remote.send(Cmd::Transport { play: false, from: Some(0.0) });
+                self.send_song();
+                self.changed();
+            }
+            "song_save" => {
+                let name: String = s("name").unwrap_or_default().chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).collect::<String>().trim().to_string();
+                if name.is_empty() {
+                    return Err("Name the song".into());
+                }
+                self.s.song.name = name.clone();
+                let t = serde_json::to_string_pretty(&self.s.song).map_err(|e| e.to_string())?;
+                std::fs::write(self.home.join("songs").join(format!("{name}.json")), t).map_err(|e| e.to_string())?;
+                self.changed();
+            }
+            "song_open" => {
+                let name = s("name").unwrap_or_default();
+                if name.contains('/') || name.contains("..") {
+                    return Err("Bad name".into());
+                }
+                let t = std::fs::read_to_string(self.home.join("songs").join(format!("{name}.json"))).map_err(|e| format!("Couldn't open {name}: {e}"))?;
+                let mut song: crate::compose::Song = serde_json::from_str(&t).map_err(|e| e.to_string())?;
+                song.rev = self.s.song.rev + 1;
+                self.s.song = song;
+                self.remote.send(Cmd::Transport { play: false, from: Some(0.0) });
+                self.send_song();
+                self.changed();
+            }
+            // hear a note as you draw it: on the track's channel in the studio
+            "preview_note" => {
+                let ch = (f("channel").unwrap_or(1.0).clamp(1.0, 16.0) as u8) - 1;
+                let note = f("note").unwrap_or(60.0).clamp(0.0, 127.0) as u8;
+                self.remote.send(Cmd::Midi([0x90 | ch, note, 100]));
+                self.preview_off.push((std::time::Instant::now() + std::time::Duration::from_millis(300), ch, note));
+            }
             // a note from the page's keyboard (or the composer): channel 1 unless given
             "note" => {
                 let note = f("note").unwrap_or(60.0).clamp(0.0, 127.0) as u8;
@@ -1352,6 +1430,12 @@ impl Studio {
     /// (a footswitch or the expression pedal moved something).
     pub fn poll(&mut self) -> bool {
         self.remote.empty_trash();
+        let now = std::time::Instant::now();
+        let due: Vec<(u8, u8)> = self.preview_off.iter().filter(|p| p.0 <= now).map(|p| (p.1, p.2)).collect();
+        self.preview_off.retain(|p| p.0 > now);
+        for (ch, n) in due {
+            self.remote.send(Cmd::Midi([0x80 | ch, n, 0]));
+        }
         let mut changed = false;
         while let Ok(m) = self.remote.rx.pop() {
             match m {
@@ -1451,6 +1535,18 @@ impl Studio {
                     self.s.tempo = (t * 10.0).round() / 10.0;
                     changed = true;
                 }
+                Msg::Seq { playing, pos } => {
+                    if self.seq.0 && !playing {
+                        self.close_takes(pos);
+                        changed = true;
+                    }
+                    self.seq = (playing, pos);
+                }
+                Msg::Rec { beat, msg } => {
+                    if self.take(beat, msg) {
+                        changed = true;
+                    }
+                }
             }
         }
         let mut readings = BTreeMap::new();
@@ -1520,6 +1616,8 @@ impl Studio {
             "switches": self.s.switches,
             "mc6_room": self.s.mc6_room,
             "tempo": self.s.tempo,
+            "song": self.s.song,
+            "songs": self.song_names(),
             "master": self.s.master,
             "catalog": catalog,
             "library": {
@@ -1550,7 +1648,73 @@ impl Studio {
 
     pub fn live_json(&self) -> Value {
         let loops: BTreeMap<String, Value> = self.loops.iter().map(|(id, l)| (id.to_string(), l.json())).collect();
-        json!({"live": self.live, "loops": loops, "jam": self.jam_json()})
+        json!({"live": self.live, "loops": loops, "jam": self.jam_json(), "seq": {"playing": self.seq.0, "pos": self.seq.1, "recording": self.recording}})
+    }
+
+    // ------------------------------------------------------------ the composer
+
+    /// Hand the song to the sequencer.
+    pub fn send_song(&mut self) {
+        self.s.song.tidy();
+        let c = self.s.song.compile();
+        self.remote.send(Cmd::Song(Box::new(c)));
+        self.remote.send(Cmd::SeqOpts { recording: self.recording, metronome: self.s.song.metronome });
+    }
+
+    /// A note played while recording. Returns whether the song changed.
+    fn take(&mut self, beat: f64, m: [u8; 3]) -> bool {
+        let (st, n, v) = (m[0] & 0xF0, m[1], m[2]);
+        let ch = m[0] & 0x0F;
+        match st {
+            0x90 if v > 0 => {
+                self.rec_open.insert((ch, n), (beat, v));
+                false
+            }
+            0x80 | 0x90 => match self.rec_open.remove(&(ch, n)) {
+                Some((start, vel)) => {
+                    // round the loop: the note ran to the loop's end
+                    let end = if beat < start { self.s.song.loop_end.max(start + 0.0625) } else { beat };
+                    self.s.song.record(start, end, n, vel);
+                    self.send_song();
+                    self.changed();
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Notes still held when the song stops end there.
+    fn close_takes(&mut self, at: f64) {
+        let open: Vec<((u8, u8), (f64, u8))> = self.rec_open.drain().collect();
+        for ((_, n), (start, vel)) in open {
+            self.s.song.record(start, at.max(start + 0.0625), n, vel);
+        }
+        self.send_song();
+        self.changed();
+    }
+
+    pub fn song_names(&self) -> Vec<String> {
+        preset::list(&self.home.join("songs"), &["json"]).into_iter().map(|n| n.trim_end_matches(".json").to_string()).collect()
+    }
+
+    pub fn song_midi(&self) -> Vec<u8> {
+        crate::compose::to_midi(&self.s.song, self.s.tempo)
+    }
+
+    /// A MIDI file becomes the song (the old one is kept if it was saved).
+    pub fn import_midi(&mut self, bytes: &[u8], name: &str) -> Result<(), String> {
+        let (mut song, tempo) = crate::compose::from_midi(bytes, name)?;
+        song.rev = self.s.song.rev + 1;
+        self.s.song = song;
+        if let Some(t) = tempo {
+            self.s.tempo = t.clamp(20.0, 300.0);
+            self.remote.send(Cmd::Tempo(self.s.tempo));
+        }
+        self.send_song();
+        self.changed();
+        Ok(())
     }
 }
 

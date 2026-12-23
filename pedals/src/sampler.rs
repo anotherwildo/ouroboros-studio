@@ -615,6 +615,10 @@ struct Voice {
     r: f32,
     t: f32,
     fade: f32,
+    /// Samples until it starts (a note timed inside the block).
+    wait: u32,
+    /// Samples until it's released; u32::MAX when not due.
+    release_in: u32,
 }
 
 const VOICE_OFF: Voice = Voice {
@@ -636,6 +640,8 @@ const VOICE_OFF: Voice = Voice {
     r: 0.1,
     t: 0.0,
     fade: 1.0,
+    wait: 0,
+    release_in: u32::MAX,
 };
 
 mod px {
@@ -675,6 +681,8 @@ pub struct Sampler {
     vol: Smooth,
     last_note: Option<u8>,
     playing: f32,
+    /// Where in the coming block the MIDI message being handled is due.
+    at: u32,
 }
 
 impl Sampler {
@@ -720,6 +728,7 @@ impl Sampler {
             vol: Smooth::new(1.0, sr),
             last_note: None,
             playing: 0.0,
+            at: 0,
         };
         for (i, p) in sp.iter().enumerate() {
             s.set(i, p.default);
@@ -798,6 +807,8 @@ impl Sampler {
             r: r.max(0.003),
             t: 0.0,
             fade: 1.0,
+            wait: self.at,
+            release_in: u32::MAX,
         };
         // choke groups (an open hi-hat cut by the closed one)
         let grp = z.group;
@@ -880,13 +891,12 @@ impl Sampler {
         let inst = self.inst.clone();
         let mut vel = 0;
         for v in self.voices.iter_mut() {
-            if v.note == note && v.stage != Stage::Off && v.stage != Stage::Release {
+            if v.note == note && v.stage != Stage::Off && v.stage != Stage::Release && v.release_in == u32::MAX {
                 if inst.zones[v.zone].loop_mode == LoopMode::OneShot {
                     continue;
                 }
                 vel = v.vel;
-                v.stage = Stage::Release;
-                v.t = 0.0;
+                v.release_in = self.at;
             }
         }
         // release samples (a key thump, a string's damper)
@@ -913,6 +923,12 @@ impl Sampler {
 }
 
 impl Pedal for Sampler {
+    fn midi_at(&mut self, m: &[u8], offset: u32) {
+        self.at = offset;
+        self.midi(m);
+        self.at = 0;
+    }
+
     fn midi(&mut self, m: &[u8]) {
         if m.is_empty() || m[0] < 0x80 || m[0] >= 0xF0 {
             return;
@@ -958,6 +974,19 @@ impl Pedal for Sampler {
             for v in self.voices.iter_mut() {
                 if v.stage == Stage::Off {
                     continue;
+                }
+                if v.wait > 0 {
+                    v.wait -= 1;
+                    continue;
+                }
+                if v.release_in != u32::MAX {
+                    if v.release_in == 0 {
+                        v.stage = Stage::Release;
+                        v.t = 0.0;
+                        v.release_in = u32::MAX;
+                    } else {
+                        v.release_in -= 1;
+                    }
                 }
                 let z = &inst.zones[v.zone];
                 let s = &inst.samples[z.sample];

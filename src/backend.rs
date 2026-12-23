@@ -127,8 +127,14 @@ pub mod jack_io {
                     o[..n].iter_mut().zip(&self.mr[..n]).for_each(|(a, b)| *a += b);
                 }
             }
-            // what goes out of each MIDI output, in time order: routed messages and the clock
+            // what goes out of each MIDI output, in time order: routed messages, the composer and the clock
             let last_frame = n.saturating_sub(1) as u32;
+            for (t, port, m) in self.engine.seq_out() {
+                if self.routed_out.len() < self.routed_out.capacity() {
+                    self.routed_out.push(((*t).min(last_frame), *port as usize, *m, 3));
+                }
+            }
+            self.routed_out.sort_unstable_by_key(|e| e.0);
             {
                 let clock = self.engine.clock_events();
                 let (a, b) = self.midi_outs.split_at_mut(1);
@@ -429,7 +435,8 @@ pub mod native {
 
         // MIDI clock out: the audio callback hands each tick over with the time it's
         // due, and this thread sends it then, so ticks don't bunch up per buffer
-        let (mut clock_tx, mut clock_rx) = rtrb::RingBuffer::<(std::time::Instant, u8)>::new(4096);
+        // (when, output or 255 for the clock outputs, message, its length)
+        let (mut clock_tx, mut clock_rx) = rtrb::RingBuffer::<(std::time::Instant, u8, [u8; 3], u8)>::new(8192);
         {
             let router = router.clone();
             std::thread::Builder::new()
@@ -449,7 +456,7 @@ pub mod native {
                         was = now;
                     }
                     match clock_rx.pop() {
-                        Ok((due, st)) => {
+                        Ok((due, port, msg, len)) => {
                             let now = std::time::Instant::now();
                             if due > now {
                                 let wait = due - now;
@@ -461,11 +468,15 @@ pub mod native {
                                 }
                             }
                             let mut r = router.lock();
-                            let outs = r.clock_outs;
-                            for (n, on) in outs.iter().enumerate() {
-                                if *on {
-                                    r.send_out(n, &[st]);
+                            if port == 255 {
+                                let outs = r.clock_outs;
+                                for (n, on) in outs.iter().enumerate() {
+                                    if *on {
+                                        r.send_out(n, &msg[..1]);
+                                    }
                                 }
+                            } else {
+                                r.send_out(port as usize, &msg[..len as usize]);
                             }
                         }
                         Err(_) => std::thread::sleep(std::time::Duration::from_millis(1)),
@@ -502,7 +513,11 @@ pub mod native {
                 engine.process(&refs, &mut l[..n], &mut r[..n], m.iter().map(|x| &x[..]), std::ptr::null_mut());
                 for (off, st) in engine.clock_events() {
                     let due = now + std::time::Duration::from_secs_f64((done as f64 + *off as f64) / fsr);
-                    let _ = clock_tx.push((due, *st));
+                    let _ = clock_tx.push((due, 255, [*st, 0, 0], 1));
+                }
+                for (off, port, m) in engine.seq_out() {
+                    let due = now + std::time::Duration::from_secs_f64((done as f64 + *off as f64) / fsr);
+                    let _ = clock_tx.push((due, *port, *m, 3));
                 }
                 let mo = engine.master_out();
                 for i in 0..n {

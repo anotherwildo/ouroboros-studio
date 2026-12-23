@@ -151,6 +151,11 @@ pub trait Pedal: Send {
     /// A MIDI message from the studio's MIDI routes (instruments play notes;
     /// effects ignore it). Called on the audio thread before `process`.
     fn midi(&mut self, _m: &[u8]) {}
+    /// The same, `offset` samples into the coming block (the composer's notes
+    /// land on the sample). Instruments that can, start the note there.
+    fn midi_at(&mut self, m: &[u8], _offset: u32) {
+        self.midi(m)
+    }
     fn reading(&self) -> Reading {
         Reading::default()
     }

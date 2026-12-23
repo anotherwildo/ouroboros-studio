@@ -317,6 +317,36 @@ header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font
 .kb .wk.down{background:linear-gradient(180deg,#ffd08a,#f2a541)}
 .kb .bk{position:absolute;top:0;width:6.6%;height:58%;background:linear-gradient(180deg,#2a2622,#0d0c0b);border-radius:0 0 3px 3px;box-shadow:0 2px 3px #000a;z-index:2;cursor:pointer}
 .kb .bk.down{background:linear-gradient(180deg,#a86a1a,#f2a541)}
+
+/* the composer */
+.compose{position:fixed;inset:0;z-index:55;display:none;flex-direction:column;background:var(--bg)}
+.compose.open{display:flex}
+.compose .chead{gap:6px;flex-wrap:nowrap;overflow-x:auto}
+.compose .chead>*{flex:none}
+.csong{width:180px;font-weight:700}
+.ctrans{display:flex;gap:4px;align-items:center}
+.ctrans .rec.on{background:linear-gradient(180deg,#7a1e16,#4a110c);border-color:#ff5a4a;color:#ffd0ca;box-shadow:0 0 12px #ff3b2b88}
+.clcd{font-family:ui-monospace,"DejaVu Sans Mono",monospace;font-size:16px;color:#7dffae;text-shadow:0 0 6px #4dff8f99;background:#071009;border:2px solid #000;border-radius:5px;padding:3px 10px;min-width:90px;text-align:center;white-space:pre;box-shadow:inset 0 2px 6px #000}
+.btnlink{color:inherit;text-decoration:none;background:linear-gradient(180deg,#2f2a24,#211d19);border:1px solid #453b30;border-radius:8px;padding:6px 10px;font-size:13px}
+.carrscroll{flex:0 0 38%;overflow:auto;border-bottom:3px solid #000;box-shadow:0 2px 0 #3b332a}
+.carrin{display:flex;min-width:max-content}
+.cheads{position:sticky;left:0;z-index:2;width:250px;flex:none;background:linear-gradient(180deg,#221e1a,#181512);border-right:2px solid #000}
+.cruler{display:flex;gap:4px;align-items:center;padding:0 6px;border-bottom:1px solid #000}
+.chead-row{box-sizing:border-box;border-left:5px solid;border-bottom:1px solid #000;padding:3px 6px;display:flex;flex-direction:column;gap:3px;justify-content:center}
+.chead-row .ctop{display:flex;gap:3px;align-items:center}
+.chead-row select{font-size:11px;padding:1px 4px}
+.ctname{flex:1;min-width:0;font-size:12px;padding:2px 6px;font-weight:700}
+.chead-row .arm.on{color:#ff5a4a;border-color:#ff5a4a}
+.carrx{flex:none}
+.carr-cv,.croll-cv,.ckeys,.cvel{display:block}
+.ctools{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 10px;background-image:var(--brush),var(--metal);border-bottom:1px solid #000}
+.crollscroll{flex:1;overflow:auto;min-height:120px}
+.crollin{display:flex;min-width:max-content}
+.ckeys{position:sticky;left:0;z-index:2;flex:none;box-shadow:2px 0 4px #0008}
+.cvelwrap{display:flex;flex:none;border-top:2px solid #000;background:#0c0a09}
+.cvellab{width:48px;flex:none;writing-mode:vertical-rl;transform:rotate(180deg);text-align:center;font-size:9px}
+.cvelx{overflow:hidden;flex:1}
+@media(max-width:640px){.cheads{width:180px}.csong{width:110px}.compose .chead .small{display:none}}
 </style>
 </head>
 <body>
@@ -330,6 +360,7 @@ header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font
   <div class="spacer"></div>
   <button id="tutorBtn" title="Learn the studio with a local AI tutor (Ollama)" hidden>Tutor</button>
   <button id="jamBtn" title="Jam with other players: each partner can be a room's input">Jam</button>
+  <button id="composeBtn" title="Compose: tracks, patterns and a piano roll">Compose</button>
   <button id="soundsBtn" title="Your sound library: instruments for the Sampler">Sounds</button>
   <button id="midiBtn" title="MIDI routes">MIDI</button>
   <span class="small">Tempo</span><input type="number" id="tempo" min="20" max="300" style="width:70px"><button id="tap">Tap</button>
@@ -337,6 +368,7 @@ header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font
   <span id="conn" class="small"></span>
 </header>
 <main id="main"></main>
+<div class="compose" id="compose"></div>
 
 <div class="dock" id="dock">
   <div class="exp-pedal">
@@ -416,10 +448,11 @@ function connect() {
       if (msg && msg !== old) toast(msg);
       if (room === null || !S.rooms.find(r => r.id === room)) room = S.rooms[0] && S.rooms[0].id;
       if (dragKnob) pending = true; else render();
+      csSync();
       if (midiOpen && $("#sheet").classList.contains("open") && document.activeElement?.tagName !== "INPUT") openMidi();
     }
     if (m.error) toast(m.error);
-    if (m.live) { L = m.live; LP = m.loops || {}; const key = () => JSON.stringify([J.slots || null, J.connected, J.available, J.on]); const was = key(); J = m.jam || J; live(); loopsLive(); if (W.room !== null && W.data) waveOverlay(); if (was !== key()) jamChanged(); }
+    if (m.live) { const seqWas = SQ.playing + "" + SQ.recording; SQ = m.seq || SQ; if (CP.open && seqWas !== SQ.playing + "" + SQ.recording) composeDraw(); else composeLive(); L = m.live; LP = m.loops || {}; const key = () => JSON.stringify([J.slots || null, J.connected, J.available, J.on]); const was = key(); J = m.jam || J; live(); loopsLive(); if (W.room !== null && W.data) waveOverlay(); if (was !== key()) jamChanged(); }
   };
 }
 
@@ -1476,6 +1509,443 @@ window.addEventListener("keydown", ev => {
 });
 window.addEventListener("keyup", ev => { const i = KEYMAP.indexOf(ev.key.toLowerCase()); if (i >= 0) noteOff(kbBase + i); });
 window.addEventListener("blur", () => { for (const n of [...kbHeld]) noteOff(n); });
+// ======================================================================= COMPOSER
+// The song lives on the server (S.song); the page edits a copy and sends it back.
+let CS = null;            // the page's copy of the song
+let SQ = {playing: false, pos: 0, recording: false};
+const CP = {open: false, clip: null, sel: new Set(), snap: 0.25, arrPx: 24, rollPx: 90, keyH: 13, lastLen: 1, cursor: 0, lastEdit: 0, sendT: null, focus: "roll", clipboard: [], follow: true};
+const clone = o => JSON.parse(JSON.stringify(o));
+function csSync() {
+  if (!S || !S.song) return;
+  if (!CS || (S.song.rev > CS.rev && performance.now() - CP.lastEdit > 800)) { CS = clone(S.song); if (CP.open) composeDraw(); }
+}
+function csEdit() {
+  CP.lastEdit = performance.now();
+  clearTimeout(CP.sendT);
+  CP.sendT = setTimeout(() => send({type: "song", song: CS}), 120);
+  composeDraw();
+}
+const cid = () => { CS.next_id = (CS.next_id || 0) + 1; return CS.next_id; };
+const bpb = () => CS.beats_per_bar || 4;
+const trackOf = c => CS.tracks.find(t => t.id === c.track);
+const patOf = c => CS.patterns.find(p => p.id === c.pattern);
+const clipSel = () => CS.clips.find(c => c.id === CP.clip);
+const chOf = t => t ? t.dest.channel : 1;
+function posText(b) { const bar = Math.floor(b / bpb()) + 1, beat = Math.floor(b % bpb()) + 1, tick = Math.floor((b % 1) * 4) + 1; return `${String(bar).padStart(3, " ")}.${beat}.${tick}`; }
+function snapB(b, s = CP.snap) { return s > 0 ? Math.round(b / s) * s : b; }
+
+function openCompose() {
+  csSync(); CP.open = true;
+  $("#compose").classList.add("open");
+  if (!CP.clip && CS.clips.length) CP.clip = CS.clips[0].id;
+  composeDraw();
+  requestAnimationFrame(() => { const p = clipSel() && patOf(clipSel()); rollScrollTo(p && p.notes.length ? p.notes[0].note : 60); });
+}
+function closeCompose() { CP.open = false; $("#compose").classList.remove("open"); }
+
+function transport(play) {
+  if (play) send({type: "transport", play: true, from: SQ.playing ? undefined : CP.cursor});
+  else { send({type: "transport", play: false}); if (!SQ.playing) { CP.cursor = 0; composeDraw(); } }
+}
+
+function composeDraw() {
+  if (!CP.open || !CS) return;
+  const box = $("#compose");
+  const keepArr = box.querySelector(".carrscroll"), keepRoll = box.querySelector(".crollscroll");
+  const st = {ax: keepArr ? keepArr.scrollLeft : 0, ay: keepArr ? keepArr.scrollTop : 0, rx: keepRoll ? keepRoll.scrollLeft : 0, ry: keepRoll ? keepRoll.scrollTop : null};
+  box.innerHTML = "";
+  // ---- header: transport and song
+  const songs = S.songs || [];
+  const midIn = el("input", {type: "file", accept: ".mid,.midi", style: {display: "none"}, onchange: async ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    const r = await fetch(`/api/mid_import?name=${encodeURIComponent(f.name)}`, {method: "POST", body: f});
+    if (!r.ok) toast(await r.text()); else { CP.lastEdit = 0; CP.clip = null; toast(`Imported ${f.name}`); }
+  }});
+  box.append(el("header", {class: "chead"},
+    el("button", {onclick: closeCompose}, "← Studio"),
+    el("input", {type: "text", class: "csong", value: CS.name || "Untitled", title: "Song name", onchange: e => { CS.name = e.target.value; csEdit(); }}),
+    el("div", {class: "ctrans"},
+      el("button", {title: "To the start (Home)", onclick: () => { CP.cursor = 0; if (SQ.playing) send({type: "transport", play: true, from: 0}); composeDraw(); }}, "⏮"),
+      el("button", {class: SQ.playing ? "on" : "", title: "Play / stop (Space)", onclick: () => transport(!SQ.playing)}, SQ.playing ? "⏹ Stop" : "▶ Play"),
+      el("button", {class: "rec" + (SQ.recording ? " on" : ""), title: "Record what you play into the armed track (R)", onclick: () => send({type: "record", on: !SQ.recording})}, "● Rec"),
+      el("div", {class: "clcd", id: "cpos"}, posText(SQ.playing ? SQ.pos : CP.cursor)),
+      el("button", {class: CS.loop_on ? "on" : "", title: "Loop the marked bars (drag on the ruler to mark them)", onclick: () => { CS.loop_on = !CS.loop_on; csEdit(); }}, "⟲ Loop"),
+      el("button", {class: CS.metronome ? "on" : "", title: "Metronome", onclick: () => { CS.metronome = !CS.metronome; csEdit(); }}, "♩ Click")),
+    el("label", {class: "small"}, "Snap ", el("select", {onchange: e => { CP.snap = +e.target.value; }}, [["Bar", bpb()], ["1/4", 1], ["1/8", .5], ["1/16", .25], ["1/32", .125], ["1/8T", 1 / 3], ["1/16T", 1 / 6], ["Off", 0]].map(([n, v]) => el("option", {value: v, selected: Math.abs(v - CP.snap) < 1e-9}, n)))),
+    el("label", {class: "small", title: "Recorded notes snap to this"}, "Rec snap ", el("select", {onchange: e => { CS.rec_quantize = +e.target.value; csEdit(); }}, [["Off", 0], ["1/8", .5], ["1/16", .25], ["1/32", .125]].map(([n, v]) => el("option", {value: v, selected: Math.abs(v - (CS.rec_quantize || 0)) < 1e-9}, n)))),
+    el("div", {class: "spacer"}),
+    el("select", {title: "Open a saved song", onchange: e => { if (e.target.value) { CP.lastEdit = 0; CP.clip = null; send({type: "song_open", name: e.target.value}); } e.target.value = ""; }},
+      el("option", {value: ""}, "Open…"), songs.map(n => el("option", {value: n}, n))),
+    el("button", {onclick: () => { const n = prompt("Save the song as", CS.name || ""); if (n) { CS.name = n; send({type: "song", song: CS}); send({type: "song_save", name: n}); toast(`Saved ${n}`); } }}, "Save"),
+    el("button", {onclick: () => { if (confirm("Start a new song? Save this one first if you want to keep it.")) { CP.lastEdit = 0; CP.clip = null; send({type: "song_new"}); } }}, "New"),
+    el("button", {title: "Import a MIDI file (.mid)", onclick: () => midIn.click()}, "Import .mid"), midIn,
+    el("a", {class: "btnlink", href: "/api/song.mid", title: "Download the song as a MIDI file"}, "Export .mid")));
+
+  // ---- arrangement: tracks on the left, clips on the timeline
+  const rowH = 54, rulerH = 22;
+  const end = Math.max(CS.loop_end || 0, ...CS.clips.map(c => c.start + c.length), 0) + bpb() * 16;
+  const width = Math.ceil(end * CP.arrPx);
+  const heads = el("div", {class: "cheads"}, el("div", {class: "cruler", style: {height: rulerH + "px"}},
+    el("button", {class: "mini", onclick: () => { CS.tracks.push({id: cid(), name: `Track ${CS.tracks.length + 1}`, dest: {kind: "studio", channel: Math.min(16, CS.tracks.length + 1)}, mute: false, solo: false, arm: false, color: ["#f2a541", "#4fb3bf", "#5fd38d", "#e5534b", "#a37cf0", "#e0c34a", "#4c8df6", "#ef7fb0"][CS.tracks.length % 8]}); csEdit(); }}, "+ Track"),
+    el("button", {class: "mini", title: "Zoom out", onclick: () => { CP.arrPx = Math.max(6, CP.arrPx / 1.4); composeDraw(); }}, "−"),
+    el("button", {class: "mini", title: "Zoom in", onclick: () => { CP.arrPx = Math.min(120, CP.arrPx * 1.4); composeDraw(); }}, "+")));
+  for (const t of CS.tracks) {
+    const destSel = el("select", {title: "Where this track plays: instruments in the studio (Samplers on that channel, or set to Omni) or a MIDI output to hardware", onchange: e => {
+      const v = e.target.value; t.dest = v === "studio" ? {kind: "studio", channel: t.dest.channel} : {kind: "out", port: +v, channel: t.dest.channel}; csEdit(); }},
+      el("option", {value: "studio", selected: t.dest.kind === "studio"}, "Studio"),
+      el("option", {value: 1, selected: t.dest.kind === "out" && t.dest.port === 1}, "MIDI out 1"),
+      el("option", {value: 2, selected: t.dest.kind === "out" && t.dest.port === 2}, "MIDI out 2"));
+    const chSel = el("select", {title: "MIDI channel", onchange: e => { t.dest.channel = +e.target.value; csEdit(); }},
+      Array.from({length: 16}, (_, i) => el("option", {value: i + 1, selected: t.dest.channel === i + 1}, `ch ${i + 1}`)));
+    heads.append(el("div", {class: "chead-row", style: {height: rowH + "px", borderLeftColor: t.color}},
+      el("div", {class: "ctop"},
+        el("input", {type: "text", value: t.name, class: "ctname", onchange: e => { t.name = e.target.value; csEdit(); }}),
+        el("button", {class: "mini" + (t.mute ? " on" : ""), title: "Mute", onclick: () => { t.mute = !t.mute; csEdit(); }}, "M"),
+        el("button", {class: "mini" + (t.solo ? " on" : ""), title: "Solo", onclick: () => { t.solo = !t.solo; csEdit(); }}, "S"),
+        el("button", {class: "mini arm" + (t.arm ? " on" : ""), title: "Record into this track", onclick: () => { CS.tracks.forEach(x => x.arm = x === t); csEdit(); }}, "●"),
+        el("button", {class: "mini", title: "Remove the track", onclick: () => { if (confirm(`Remove ${t.name} and its clips?`)) { CS.tracks = CS.tracks.filter(x => x !== t); CS.clips = CS.clips.filter(c => c.track !== t.id); csEdit(); } }}, "×")),
+      el("div", {class: "ctop"}, destSel, chSel)));
+  }
+  const arrCv = el("canvas", {class: "carr-cv"});
+  const arrScroll = el("div", {class: "carrscroll"}, el("div", {class: "carrin"}, heads, el("div", {class: "carrx"}, arrCv)));
+  box.append(arrScroll);
+  const H = rulerH + rowH * Math.max(1, CS.tracks.length);
+  const dpr = window.devicePixelRatio || 1;
+  arrCv.width = width * dpr; arrCv.height = H * dpr; arrCv.style.width = width + "px"; arrCv.style.height = H + "px";
+  CP.arr = {cv: arrCv, rowH, rulerH, H, width};
+  drawArr();
+  arrEvents(arrCv);
+
+  // ---- piano roll for the selected clip's pattern
+  const c = clipSel(), p = c && patOf(c), t = c && trackOf(c);
+  const tools = el("div", {class: "ctools"});
+  if (p) {
+    const linked = CS.clips.filter(x => x.pattern === p.id).length;
+    tools.append(...[
+      el("b", {style: {color: t ? t.color : "inherit"}}, t ? t.name : ""), el("span", {class: "small"}, " · "),
+      el("input", {type: "text", value: p.name || "", style: {width: "120px"}, title: "Pattern name", onchange: e => { p.name = e.target.value; csEdit(); }}),
+      linked > 1 ? el("span", {class: "badge", title: "Editing this pattern changes every linked clip"}, `linked ×${linked}`) : null,
+      el("label", {class: "small"}, "Length ", el("select", {onchange: e => { const nl = +e.target.value; if (Math.abs(c.length - p.length) < 1e-9) c.length = nl; p.length = nl; csEdit(); }},
+        [1, 2, 3, 4, 6, 8, 12, 16, 32].map(b => el("option", {value: b * bpb(), selected: Math.abs(p.length - b * bpb()) < 1e-9}, `${b} bar${b > 1 ? "s" : ""}`)),
+        [0.5, 1, 2].map(b => el("option", {value: b, selected: Math.abs(p.length - b) < 1e-9 && b < bpb()}, `${b} beat${b === 1 ? "" : "s"}`)))),
+      el("button", {class: "mini", title: "Snap notes to the grid (Q)", onclick: () => quantize()}, "Quantize"),
+      el("button", {class: "mini", title: "Down an octave", onclick: () => transposeSel(-12)}, "−8va"),
+      el("button", {class: "mini", title: "Up an octave", onclick: () => transposeSel(12)}, "+8va"),
+      el("button", {class: "mini", title: "A copy of this clip right after it, sharing the pattern", onclick: () => dupClip(true)}, "Linked copy"),
+      el("button", {class: "mini", title: "A copy with its own pattern", onclick: () => dupClip(false)}, "Copy"),
+      linked > 1 ? el("button", {class: "mini", title: "Give this clip its own copy of the pattern", onclick: () => { const np = clone(p); np.id = cid(); np.name = (p.name || "Pattern") + " copy"; CS.patterns.push(np); c.pattern = np.id; csEdit(); }}, "Make unique") : null,
+      el("button", {class: "mini", title: "Delete the clip (Delete)", onclick: () => delClip()}, "Delete clip"),
+      el("span", {class: "small", style: {marginLeft: "auto"}}, "Click to add · drag to move or stretch · right-click deletes · Ctrl+drag selects"),
+      el("button", {class: "mini", onclick: () => { CP.rollPx = Math.max(20, CP.rollPx / 1.3); composeDraw(); }}, "−"),
+      el("button", {class: "mini", onclick: () => { CP.rollPx = Math.min(400, CP.rollPx * 1.3); composeDraw(); }}, "+")].filter(Boolean));
+  } else tools.append(el("span", {class: "small"}, CS.tracks.length ? "Double-click on a track's timeline to make a clip, or select one to edit its notes." : "Add a track to start."));
+  box.append(tools);
+  if (p) {
+    const keysCv = el("canvas", {class: "ckeys"}), rollCv = el("canvas", {class: "croll-cv"}), velCv = el("canvas", {class: "cvel"});
+    const rollScroll = el("div", {class: "crollscroll"}, el("div", {class: "crollin"}, keysCv, rollCv));
+    const velWrap = el("div", {class: "cvelwrap"}, el("div", {class: "cvellab small"}, "Velocity"), el("div", {class: "cvelx"}, velCv));
+    box.append(rollScroll, velWrap);
+    const rw = Math.max(Math.ceil((p.length + bpb()) * CP.rollPx), window.innerWidth - 60), rh = 128 * CP.keyH;
+    for (const [cv, w, h] of [[keysCv, 48, rh], [rollCv, rw, rh], [velCv, rw, 64]]) { cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + "px"; cv.style.height = h + "px"; }
+    CP.roll = {cv: rollCv, keys: keysCv, vel: velCv, w: rw, h: rh, p, c, t};
+    drawRoll();
+    rollEvents();
+    rollScroll.addEventListener("scroll", () => { velWrap.querySelector(".cvelx").scrollLeft = rollScroll.scrollLeft; });
+    if (st.ry === null) requestAnimationFrame(() => rollScrollTo(p.notes.length ? p.notes[Math.floor(p.notes.length / 2)].note : 60));
+  } else CP.roll = null;
+  const a2 = box.querySelector(".carrscroll"), r2 = box.querySelector(".crollscroll");
+  if (a2) { a2.scrollLeft = st.ax; a2.scrollTop = st.ay; }
+  if (r2 && st.ry !== null) { r2.scrollLeft = st.rx; r2.scrollTop = st.ry; const vx = box.querySelector(".cvelx"); if (vx) vx.scrollLeft = st.rx; }
+}
+
+function rollScrollTo(note) {
+  const r = $("#compose .crollscroll"); if (!r) return;
+  r.scrollTop = (127 - note) * CP.keyH - r.clientHeight / 2;
+}
+
+// ---- arrangement drawing and editing
+function drawArr() {
+  const {cv, rowH, rulerH, H, width} = CP.arr, dpr = window.devicePixelRatio || 1;
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#0e0c0b"; g.fillRect(0, 0, width, H);
+  const px = CP.arrPx, bar = bpb();
+  CS.tracks.forEach((t, i) => { g.fillStyle = i % 2 ? "#15120f" : "#121010"; g.fillRect(0, rulerH + i * rowH, width, rowH); });
+  // loop region
+  if (CS.loop_end > CS.loop_start) {
+    g.fillStyle = CS.loop_on ? "rgba(242,165,65,.10)" : "rgba(255,255,255,.04)";
+    g.fillRect(CS.loop_start * px, rulerH, (CS.loop_end - CS.loop_start) * px, H - rulerH);
+    g.fillStyle = CS.loop_on ? "#f2a541" : "#5a4a38"; g.fillRect(CS.loop_start * px, 2, (CS.loop_end - CS.loop_start) * px, 5);
+  }
+  // grid
+  const step = px * bar < 30 ? bar * 4 : bar;
+  for (let b = 0; b * px < width; b += px >= 18 ? 1 : bar) {
+    const isBar = b % bar === 0;
+    g.fillStyle = isBar ? "#2a241e" : "#1a1714"; g.fillRect(Math.round(b * px), rulerH, 1, H - rulerH);
+    if (isBar && b % step === 0) { g.fillStyle = "#b3a794"; g.font = "10px ui-monospace,monospace"; g.fillText(String(b / bar + 1), b * px + 3, 17); }
+  }
+  // clips
+  for (const c of CS.clips) {
+    const ti = CS.tracks.findIndex(t => t.id === c.track); if (ti < 0) continue;
+    const t = CS.tracks[ti], p = patOf(c), x = c.start * px, w = c.length * px, y = rulerH + ti * rowH + 3, h = rowH - 6;
+    const sel = c.id === CP.clip;
+    g.fillStyle = t.color + (t.mute ? "33" : "55"); g.fillRect(x, y, w, h);
+    g.strokeStyle = sel ? "#fff" : t.color; g.lineWidth = sel ? 2 : 1; g.strokeRect(x + .5, y + .5, w - 1, h - 1);
+    if (p) {
+      // repeats, and the notes in miniature
+      for (let k = p.length; k < c.length - 1e-9; k += p.length) { g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(x + k * px, y, 1, h); }
+      const ns = p.notes; if (ns.length) {
+        const lo = Math.min(...ns.map(n => n.note)), hi = Math.max(...ns.map(n => n.note)), span = Math.max(12, hi - lo + 1);
+        g.fillStyle = "#fff";
+        for (let k = 0; k < c.length - 1e-9; k += p.length) for (const n of ns) {
+          if (k + n.t >= c.length) continue;
+          const ny = y + 14 + (h - 18) * (1 - (n.note - lo + .5) / span);
+          g.fillRect(x + (k + n.t) * px, ny, Math.max(1, Math.min(n.len, c.length - k - n.t) * px), 2);
+        }
+      }
+      g.fillStyle = "#f2eadf"; g.font = "11px system-ui,sans-serif"; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+      g.fillText((p.name || "Pattern") + (CS.clips.filter(z => z.pattern === p.id).length > 1 ? " ⧉" : ""), x + 4, y + 12); g.restore();
+    }
+  }
+  // the playhead or cursor
+  const at = SQ.playing ? SQ.pos : CP.cursor;
+  g.fillStyle = SQ.recording && SQ.playing ? "#ff5a4a" : "#f2eadf"; g.fillRect(Math.round(at * px), 0, 2, H);
+}
+
+function arrEvents(cv) {
+  const {rowH, rulerH} = CP.arr;
+  const at = ev => { const r = cv.getBoundingClientRect(); return {x: ev.clientX - r.left, y: ev.clientY - r.top}; };
+  const hit = (x, y) => {
+    const ti = Math.floor((y - rulerH) / rowH); const t = CS.tracks[ti]; if (!t || y < rulerH) return null;
+    const b = x / CP.arrPx;
+    return {t, ti, b, clip: CS.clips.slice().reverse().find(c => c.track === t.id && b >= c.start && b < c.start + c.length)};
+  };
+  cv.addEventListener("pointerdown", ev => {
+    CP.focus = "arr";
+    const {x, y} = at(ev);
+    if (y < rulerH) {
+      // the ruler: click to place the playhead, drag to mark the loop
+      const b0 = snapB(x / CP.arrPx, bpb());
+      let moved = false;
+      const move = e => { const b1 = snapB(at(e).x / CP.arrPx, bpb()); if (Math.abs(b1 - b0) >= bpb()) { moved = true; CS.loop_start = Math.min(b0, b1); CS.loop_end = Math.max(b0, b1); CS.loop_on = true; drawArr(); } };
+      const up = e => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+        if (moved) csEdit(); else { CP.cursor = Math.max(0, snapB(x / CP.arrPx, 1)); if (SQ.playing) send({type: "transport", play: true, from: CP.cursor}); composeDraw(); } };
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+      return;
+    }
+    const h = hit(x, y); if (!h) return;
+    // a double click (the page redraws between clicks, so it's timed here)
+    const now = performance.now(), last = CP.lastDown;
+    const dbl = last && now - last.t < 400 && Math.abs(x - last.x) < 8 && Math.abs(y - last.y) < 8;
+    CP.lastDown = {t: now, x, y};
+    if (!h.clip && dbl) {
+      const bar = bpb(), start = Math.floor(h.b / bar) * bar, pid = cid();
+      CS.patterns.push({id: pid, name: `Pattern ${CS.patterns.length + 1}`, length: bar, notes: []});
+      const c = {id: cid(), track: h.t.id, pattern: pid, start, length: bar};
+      CS.clips.push(c); CP.clip = c.id; CP.sel.clear(); CP.lastDown = null; csEdit();
+      return;
+    }
+    if (!h.clip) { CP.clip = null; CP.cursor = Math.max(0, snapB(h.b, 1)); composeDraw(); return; }
+    let c = h.clip;
+    if (CP.clip !== c.id) CP.sel.clear();
+    CP.clip = c.id;
+    const edge = x > (c.start + c.length) * CP.arrPx - 8;
+    if (ev.ctrlKey || ev.altKey) {
+      // Ctrl: a copy with its own pattern; Alt: a linked copy
+      const n = clone(c); n.id = cid();
+      if (ev.ctrlKey) { const np = clone(patOf(c)); np.id = cid(); CS.patterns.push(np); n.pattern = np.id; }
+      CS.clips.push(n); c = n; CP.clip = n.id;
+    }
+    const s0 = c.start, l0 = c.length, tr0 = c.track, bx = x;
+    const move = e => {
+      const p = at(e), db = (p.x - bx) / CP.arrPx, unit = e.shiftKey ? 1 : bpb();
+      if (edge) c.length = Math.max(unit, snapB(l0 + db, unit));
+      else {
+        c.start = Math.max(0, snapB(s0 + db, unit));
+        const ti = Math.floor((p.y - rulerH) / rowH); if (CS.tracks[ti]) c.track = CS.tracks[ti].id;
+      }
+      drawArr();
+    };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); if (c.start !== s0 || c.length !== l0 || c.track !== tr0 || ev.ctrlKey || ev.altKey) csEdit(); else composeDraw(); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  });
+  cv.addEventListener("pointermove", ev => { const {x, y} = at(ev), h = hit(x, y); cv.style.cursor = h && h.clip && x > (h.clip.start + h.clip.length) * CP.arrPx - 8 ? "ew-resize" : y < rulerH ? "text" : "default"; });
+}
+
+function dupClip(linked) {
+  const c = clipSel(); if (!c) return;
+  const n = clone(c); n.id = cid(); n.start = c.start + c.length;
+  if (!linked) { const np = clone(patOf(c)); np.id = cid(); CS.patterns.push(np); n.pattern = np.id; }
+  CS.clips.push(n); CP.clip = n.id; csEdit();
+}
+function delClip() {
+  const c = clipSel(); if (!c) return;
+  CS.clips = CS.clips.filter(x => x !== c);
+  if (!CS.clips.some(x => x.pattern === c.pattern)) CS.patterns = CS.patterns.filter(p => p.id !== c.pattern);
+  CP.clip = null; CP.sel.clear(); csEdit();
+}
+
+// ---- piano roll
+function drawRoll() {
+  const R = CP.roll; if (!R) return;
+  const {p, t} = R, dpr = window.devicePixelRatio || 1, px = CP.rollPx, kh = CP.keyH;
+  const black = n => [1, 3, 6, 8, 10].includes(n % 12);
+  // keys
+  let g = R.keys.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  for (let n = 0; n < 128; n++) {
+    const y = (127 - n) * kh;
+    g.fillStyle = black(n) ? "#1d1a17" : "#e9e3d7"; g.fillRect(0, y, 48, kh);
+    g.fillStyle = "#00000055"; g.fillRect(0, y + kh - 1, 48, 1);
+    if (n % 12 === 0) { g.fillStyle = "#333"; g.font = "9px ui-monospace,monospace"; g.fillText(noteName(n), 18, y + kh - 3); }
+  }
+  // grid
+  g = R.cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#100e0c"; g.fillRect(0, 0, R.w, R.h);
+  for (let n = 0; n < 128; n++) { if (black(n)) { g.fillStyle = "#0b0a09"; g.fillRect(0, (127 - n) * kh, R.w, kh); } if (n % 12 === 0) { g.fillStyle = "#2a241e"; g.fillRect(0, (127 - n) * kh + kh - 1, R.w, 1); } }
+  const sub = CP.snap > 0 && CP.snap * px >= 6 ? CP.snap : 1;
+  for (let b = 0; b * px < R.w; b += sub) {
+    const isBar = Math.abs(b % bpb()) < 1e-6, isBeat = Math.abs(b % 1) < 1e-6;
+    g.fillStyle = isBar ? "#3a3229" : isBeat ? "#221d19" : "#181512"; g.fillRect(Math.round(b * px), 0, 1, R.h);
+  }
+  g.fillStyle = "rgba(0,0,0,.55)"; g.fillRect(p.length * px, 0, R.w - p.length * px, R.h);
+  g.fillStyle = "#f2a541"; g.fillRect(p.length * px, 0, 2, R.h);
+  // notes
+  const col = t ? t.color : "#f2a541";
+  p.notes.forEach((n, i) => {
+    const x = n.t * px, y = (127 - n.note) * kh, w = Math.max(3, n.len * px);
+    g.globalAlpha = .45 + .55 * n.vel / 127; g.fillStyle = col; g.fillRect(x, y + 1, w, kh - 2); g.globalAlpha = 1;
+    g.strokeStyle = CP.sel.has(i) ? "#fff" : "#000"; g.lineWidth = CP.sel.has(i) ? 2 : 1; g.strokeRect(x + .5, y + 1.5, w - 1, kh - 3);
+  });
+  // the song position, inside this clip
+  const c = R.c, at = SQ.playing ? SQ.pos : CP.cursor;
+  if (at >= c.start && at < c.start + c.length) { const rel = (at - c.start) % p.length; g.fillStyle = "#f2eadf"; g.fillRect(rel * px, 0, 2, R.h); }
+  if (CP.box) { g.strokeStyle = "#f2a541"; g.setLineDash([4, 3]); g.strokeRect(CP.box.x0, CP.box.y0, CP.box.x1 - CP.box.x0, CP.box.y1 - CP.box.y0); g.setLineDash([]); }
+  // velocity
+  g = R.vel.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = "#0c0a09"; g.fillRect(0, 0, R.w, 64);
+  p.notes.forEach((n, i) => { const h = 60 * n.vel / 127; g.fillStyle = CP.sel.has(i) ? "#fff" : col; g.fillRect(n.t * px, 64 - h, 4, h); });
+}
+
+function rollEvents() {
+  const R = CP.roll, {p, t} = R;
+  const at = (cv, ev) => { const r = cv.getBoundingClientRect(); return {x: ev.clientX - r.left, y: ev.clientY - r.top}; };
+  const noteAt = (x, y) => {
+    const n = 127 - Math.floor(y / CP.keyH), b = x / CP.rollPx;
+    for (let i = p.notes.length - 1; i >= 0; i--) { const q = p.notes[i]; if (q.note === n && b >= q.t && b <= q.t + q.len + 4 / CP.rollPx) return i; }
+    return -1;
+  };
+  const hear = n => send({type: "preview_note", note: n, channel: chOf(t)});
+  R.keys.addEventListener("pointerdown", ev => hear(127 - Math.floor(at(R.keys, ev).y / CP.keyH)));
+  R.cv.addEventListener("contextmenu", ev => ev.preventDefault());
+  R.cv.addEventListener("pointerdown", ev => {
+    CP.focus = "roll";
+    const {x, y} = at(R.cv, ev), i = noteAt(x, y);
+    if (ev.button === 2) { if (i >= 0) { p.notes.splice(i, 1); CP.sel.clear(); csEdit(); } return; }
+    if (i < 0 && (ev.ctrlKey || ev.metaKey)) {
+      // box select
+      CP.box = {x0: x, y0: y, x1: x, y1: y};
+      const move = e => { const q = at(R.cv, e); CP.box.x1 = q.x; CP.box.y1 = q.y; drawRoll(); };
+      const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+        const b = CP.box, x0 = Math.min(b.x0, b.x1) / CP.rollPx, x1 = Math.max(b.x0, b.x1) / CP.rollPx, n0 = 127 - Math.floor(Math.max(b.y0, b.y1) / CP.keyH), n1 = 127 - Math.floor(Math.min(b.y0, b.y1) / CP.keyH);
+        CP.sel = new Set(p.notes.map((n, k) => [n, k]).filter(([n]) => n.t + n.len > x0 && n.t < x1 && n.note >= n0 && n.note <= n1).map(([, k]) => k));
+        CP.box = null; drawRoll(); };
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+      return;
+    }
+    let idx = i, resize = false;
+    if (idx < 0) {
+      // a new note, as long as the last one; drag right to make it longer
+      const b = Math.max(0, Math.floor(x / CP.rollPx / (CP.snap || 1 / 64)) * (CP.snap || 1 / 64));
+      if (b >= p.length) return;
+      p.notes.push({t: b, len: CP.lastLen, note: 127 - Math.floor(y / CP.keyH), vel: 100});
+      idx = p.notes.length - 1; CP.sel = new Set([idx]); resize = true; hear(p.notes[idx].note);
+    } else {
+      const n = p.notes[idx];
+      resize = x > (n.t + n.len) * CP.rollPx - 6;
+      if (ev.shiftKey) { CP.sel.has(idx) ? CP.sel.delete(idx) : CP.sel.add(idx); drawRoll(); return; }
+      if (!CP.sel.has(idx)) CP.sel = new Set([idx]);
+      if (!resize) hear(n.note);
+    }
+    const start = p.notes.map(n => ({...n})), x0 = x, y0 = y, moved = {v: false};
+    const sel = [...CP.sel];
+    const move = e => {
+      const q = at(R.cv, e), db = (q.x - x0) / CP.rollPx, dn = -Math.round((q.y - y0) / CP.keyH);
+      moved.v = true;
+      if (resize) for (const k of sel) p.notes[k].len = Math.max(CP.snap || 1 / 64, snapB(start[k].t + start[k].len + db) - start[k].t);
+      else for (const k of sel) {
+        p.notes[k].t = Math.max(0, Math.min(p.length - (CP.snap || 1 / 64), snapB(start[k].t + db)));
+        const nn = Math.max(0, Math.min(127, start[k].note + dn));
+        if (nn !== p.notes[k].note && k === idx) hear(nn);
+        p.notes[k].note = nn;
+      }
+      drawRoll();
+    };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      if (resize) CP.lastLen = p.notes[idx].len;
+      // keep the selection on the same notes after sorting
+      const keep = new Set([...CP.sel].map(k => p.notes[k]));
+      p.notes.sort((a, b) => a.t - b.t || a.note - b.note);
+      CP.sel = new Set(p.notes.map((n, k) => keep.has(n) ? k : -1).filter(k => k >= 0));
+      csEdit(); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  });
+  R.cv.addEventListener("pointermove", ev => { const {x, y} = at(R.cv, ev), i = noteAt(x, y); R.cv.style.cursor = i >= 0 ? (x > (p.notes[i].t + p.notes[i].len) * CP.rollPx - 6 ? "ew-resize" : "move") : "crosshair"; });
+  // velocity lane: drag over notes to set how hard they're played
+  R.vel.addEventListener("pointerdown", ev => {
+    const set = e => {
+      const q = at(R.vel, e), b = q.x / CP.rollPx, v = Math.max(1, Math.min(127, Math.round(127 * (64 - q.y) / 60)));
+      const targets = CP.sel.size ? [...CP.sel] : p.notes.map((n, k) => k);
+      let hitAny = false;
+      for (const k of targets) { const n = p.notes[k]; if (Math.abs(n.t - b) <= 6 / CP.rollPx || (CP.sel.size && CP.sel.has(k) && e === ev && Math.abs(n.t - b) < 1e9 && false)) { n.vel = v; hitAny = true; } }
+      if (hitAny) drawRoll();
+    };
+    set(ev);
+    const up = () => { window.removeEventListener("pointermove", set); window.removeEventListener("pointerup", up); csEdit(); };
+    window.addEventListener("pointermove", set); window.addEventListener("pointerup", up);
+  });
+}
+
+function selOrAll(p) { return CP.sel.size ? [...CP.sel] : p.notes.map((_, k) => k); }
+function quantize() { const R = CP.roll; if (!R) return; for (const k of selOrAll(R.p)) { const n = R.p.notes[k]; n.t = Math.max(0, snapB(n.t)); } csEdit(); }
+function transposeSel(d) { const R = CP.roll; if (!R) return; for (const k of selOrAll(R.p)) { const n = R.p.notes[k]; n.note = Math.max(0, Math.min(127, n.note + d)); } csEdit(); }
+
+window.addEventListener("keydown", ev => {
+  if (!CP.open) return;
+  const tg = ev.target; if (tg && (tg.tagName === "INPUT" || tg.tagName === "SELECT" || tg.tagName === "TEXTAREA")) return;
+  const R = CP.roll, p = R && R.p, k = ev.key, ctrl = ev.ctrlKey || ev.metaKey;
+  if (k === " ") { ev.preventDefault(); transport(!SQ.playing); return; }
+  if (k === "Home") { CP.cursor = 0; composeDraw(); return; }
+  if (k === "r" && !ctrl) { send({type: "record", on: !SQ.recording}); return; }
+  if (k === "Escape") { closeCompose(); return; }
+  if (CP.focus === "arr" && (k === "Delete" || k === "Backspace")) { ev.preventDefault(); delClip(); return; }
+  if (CP.focus === "arr" && ctrl && k === "d") { ev.preventDefault(); dupClip(true); return; }
+  if (!p) return;
+  if (k === "Delete" || k === "Backspace") { ev.preventDefault(); const s = CP.sel; p.notes = p.notes.filter((_, i) => !s.has(i)); CP.sel.clear(); csEdit(); }
+  else if (ctrl && k === "a") { ev.preventDefault(); CP.sel = new Set(p.notes.map((_, i) => i)); drawRoll(); }
+  else if (ctrl && k === "c") { CP.clipboard = [...CP.sel].map(i => ({...p.notes[i]})); toast(`Copied ${CP.clipboard.length} note${CP.clipboard.length === 1 ? "" : "s"}`); }
+  else if (ctrl && (k === "v" || k === "d")) {
+    ev.preventDefault();
+    const src = k === "d" ? [...CP.sel].map(i => ({...p.notes[i]})) : CP.clipboard; if (!src.length) return;
+    const t0 = Math.min(...src.map(n => n.t)), t1 = Math.max(...src.map(n => n.t + n.len));
+    const shift = k === "d" ? Math.ceil((t1 - t0) / (CP.snap || 1)) * (CP.snap || 1) : (() => { const c = R.c, at = (SQ.playing ? SQ.pos : CP.cursor) - c.start; return (at >= 0 && at < p.length ? snapB(at) : t1) - t0; })();
+    const added = src.map(n => ({...n, t: n.t + shift})).filter(n => n.t < p.length);
+    p.notes.push(...added); p.notes.sort((a, b) => a.t - b.t || a.note - b.note);
+    CP.sel = new Set(added.map(a => p.notes.indexOf(a))); csEdit();
+  }
+  else if (k === "ArrowUp" || k === "ArrowDown") { ev.preventDefault(); const d = (k === "ArrowUp" ? 1 : -1) * (ev.shiftKey ? 12 : 1); for (const i of CP.sel) p.notes[i].note = Math.max(0, Math.min(127, p.notes[i].note + d)); if (CP.sel.size) csEdit(); }
+  else if (k === "ArrowLeft" || k === "ArrowRight") { ev.preventDefault(); const d = (k === "ArrowRight" ? 1 : -1) * (CP.snap || 0.25); for (const i of CP.sel) p.notes[i].t = Math.max(0, Math.min(p.length - 1 / 64, p.notes[i].t + d)); if (CP.sel.size) csEdit(); }
+  else if (k === "q") quantize();
+});
+
+function composeLive() {
+  if (!CP.open) return;
+  const pos = $("#cpos"); if (pos) pos.textContent = posText(SQ.playing ? SQ.pos : CP.cursor);
+  if (CP.arr) drawArr();
+  if (CP.roll) drawRoll();
+  // follow the playhead along the arrangement
+  const a = $("#compose .carrscroll");
+  if (a && SQ.playing && CP.follow) { const x = SQ.pos * CP.arrPx + 260; if (x > a.scrollLeft + a.clientWidth - 40 || x < a.scrollLeft) a.scrollLeft = Math.max(0, x - 300); }
+}
+$("#composeBtn").onclick = openCompose;
 
 function tapTempo() {
   if (S && S.clock && S.clock.follow) { toast("The tempo follows MIDI clock"); return; }
