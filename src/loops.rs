@@ -246,6 +246,13 @@ pub struct LoopRemote {
     /// The version of each track that's on disk (None until the first snapshot).
     saved: Option<[u32; N_TRACKS]>,
     job: Option<SaveJob>,
+    /// Each track's audio as last copied out (interleaved stereo), and the
+    /// track version it belongs to: what the waveform editor works on.
+    audio: [Option<(u32, std::sync::Arc<Vec<f32>>)>; N_TRACKS],
+    /// Loops loaded from disk, until the first snapshot tells their version.
+    loaded: [Option<std::sync::Arc<Vec<f32>>>; N_TRACKS],
+    /// The tracks' level and pan, kept for edits (an edit reinstalls the track).
+    settings: [TrackSettings; N_TRACKS],
 }
 
 /// A track being copied out to be saved.
@@ -284,7 +291,8 @@ pub fn with_dir(sr: f32, max_block: usize, cfg: &LoopCfg, dir: Option<PathBuf>) 
     let stage = Box::new(LoopStage { looper, rx: crx, tx: stx, back: btx, copied: cptx, map: Box::new(cfg.cc_map()), pressed: None, since: 0.0, dubs: [0; N_TRACKS], was_dubbing: [false; N_TRACKS] });
     let mut remote = LoopRemote {
         tx: ctx, rx: srx, back: brx, copied: cprx, snap: LoopSnap { beats_per_measure: 4, ..Default::default() },
-        dir, sr, saved: None, job: None,
+        dir, sr, saved: None, job: None, audio: Default::default(), loaded: Default::default(),
+        settings: std::array::from_fn(|t| TrackSettings { level: cfg.levels[t], pan: cfg.pans[t], ..TrackSettings::default() }),
     };
     remote.load(cfg);
     (stage, remote)
@@ -307,9 +315,15 @@ impl LoopRemote {
         self.send(LoopCmd::Action(a));
     }
     pub fn level(&mut self, t: usize, v: f32) {
+        if let Some(x) = self.settings.get_mut(t) {
+            x.level = v;
+        }
         self.send(LoopCmd::Level(t, v));
     }
     pub fn pan(&mut self, t: usize, v: f32) {
+        if let Some(x) = self.settings.get_mut(t) {
+            x.pan = v;
+        }
         self.send(LoopCmd::Pan(t, v));
     }
     pub fn configure(&mut self, cfg: &LoopCfg) {
@@ -331,6 +345,11 @@ impl LoopRemote {
         if fresh && self.saved.is_none() {
             // what's loaded (or nothing) is what's on disk
             self.saved = Some(self.snap.version);
+            for t in 0..N_TRACKS {
+                if let Some(a) = self.loaded[t].take() {
+                    self.audio[t] = Some((self.snap.version[t], a));
+                }
+            }
         }
         self.save_step();
         pressed
@@ -342,7 +361,8 @@ impl LoopRemote {
     }
 
     fn save_step(&mut self) {
-        let (Some(dir), Some(saved)) = (self.dir.clone(), self.saved) else { return };
+        let Some(saved) = self.saved else { return };
+        let dir = self.dir.clone();
         // chunks that came back
         while let Ok(c) = self.copied.pop() {
             let Some(job) = self.job.as_mut() else { continue };
@@ -361,8 +381,11 @@ impl LoopRemote {
             let busy = |t: usize| matches!(s.states[t], TState::Recording | TState::Overdubbing | TState::Armed) || s.waiting[t];
             let Some(t) = (0..N_TRACKS).find(|&t| s.version[t] != saved[t] && !busy(t)) else { return };
             if s.len[t] == 0 {
-                let _ = std::fs::remove_file(track_path(&dir, t));
-                let _ = std::fs::remove_file(track_path(&dir, t).with_extension("json"));
+                if let Some(dir) = &dir {
+                    let _ = std::fs::remove_file(track_path(dir, t));
+                    let _ = std::fs::remove_file(track_path(dir, t).with_extension("json"));
+                }
+                self.audio[t] = None;
                 self.mark_saved(t, s.version[t]);
                 return;
             }
@@ -382,12 +405,17 @@ impl LoopRemote {
             let job = self.job.take().unwrap();
             let (t, version) = (job.t, job.version);
             let sr = self.sr;
+            let audio = std::sync::Arc::new(job_audio(&job));
+            self.audio[t] = Some((version, audio.clone()));
             // write it off the control thread: it can take a moment for long loops
-            std::thread::spawn(move || {
-                if let Err(e) = write_track(&dir, t, sr, &job) {
-                    eprintln!("Couldn't save loop track {}: {e}", t + 1);
-                }
-            });
+            if let Some(dir) = dir {
+                let len_beats = job.len_beats;
+                std::thread::spawn(move || {
+                    if let Err(e) = write_track(&dir, t, sr, &audio, len_beats) {
+                        eprintln!("Couldn't save loop track {}: {e}", t + 1);
+                    }
+                });
+            }
             self.mark_saved(t, version);
         }
     }
@@ -413,8 +441,48 @@ impl LoopRemote {
             let s = TrackSettings { level: cfg.levels[t], pan: cfg.pans[t], ..TrackSettings::default() };
             let chunks = Track::build_chunks(&data[..len * 2]);
             let len_beats = meta.map(|m| m.len_beats).unwrap_or(0.0);
+            self.loaded[t] = Some(std::sync::Arc::new(data[..len * 2].to_vec()));
             let _ = self.tx.push(LoopCmd::Install(Box::new(Installed { t, chunks, len, len_beats, s })));
         }
+    }
+
+    /// A track's audio for the waveform editor, if it's up to date (not
+    /// recording, and copied out since its last change). With its length in beats.
+    pub fn audio(&self, t: usize) -> Option<(std::sync::Arc<Vec<f32>>, f64)> {
+        let s = &self.snap;
+        if t >= N_TRACKS || matches!(s.states[t], TState::Recording | TState::Overdubbing | TState::Armed) {
+            return None;
+        }
+        match &self.audio[t] {
+            Some((v, a)) if *v == s.version[t] => Some((a.clone(), s.len_beats[t])),
+            _ => None,
+        }
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sr
+    }
+
+    /// Put new audio on a track (an edit or an imported WAV). It keeps playing
+    /// if it was playing; it's saved like any other change.
+    pub fn replace(&mut self, t: usize, audio: Vec<f32>, len_beats: f64) {
+        if t >= N_TRACKS {
+            return;
+        }
+        let len = audio.len() / 2;
+        let playing = self.snap.states[t] == TState::Playing;
+        let chunks = Track::build_chunks(&audio[..len * 2]);
+        let s = self.settings[t].clone();
+        self.send(LoopCmd::Install(Box::new(Installed { t, chunks, len, len_beats, s })));
+        if playing {
+            self.send(LoopCmd::Action(Action::RecPlay(t)));
+        }
+        // the installed track is one version on: keep the copy for the next edit
+        self.audio[t] = Some((self.snap.version[t].wrapping_add(1), std::sync::Arc::new(audio)));
+        self.snap.version[t] = self.snap.version[t].wrapping_add(1);
+        self.snap.len[t] = len;
+        self.snap.len_beats[t] = len_beats;
+        self.snap.states[t] = if playing { TState::Playing } else { TState::Stopped };
     }
 
     pub fn json(&self) -> Value {
@@ -436,23 +504,30 @@ impl LoopRemote {
     }
 }
 
-fn write_track(dir: &Path, t: usize, sr: f32, job: &SaveJob) -> Result<(), String> {
+/// A finished copy, as one block of interleaved stereo.
+fn job_audio(job: &SaveJob) -> Vec<f32> {
+    let mut out = Vec::with_capacity(job.len * 2);
+    let mut left = job.len;
+    for c in job.chunks.iter().flatten() {
+        let n = left.min(CHUNK);
+        out.extend_from_slice(&c[..n * 2]);
+        left -= n;
+    }
+    out
+}
+
+fn write_track(dir: &Path, t: usize, sr: f32, audio: &[f32], len_beats: f64) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let p = track_path(dir, t);
     let tmp = p.with_extension("wav.tmp");
     let spec = hound::WavSpec { channels: 2, sample_rate: sr as u32, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
     let mut w = hound::WavWriter::create(&tmp, spec).map_err(|e| e.to_string())?;
-    let mut left = job.len;
-    for c in job.chunks.iter().flatten() {
-        let n = left.min(CHUNK);
-        for x in &c[..n * 2] {
-            w.write_sample(*x).map_err(|e| e.to_string())?;
-        }
-        left -= n;
+    for x in audio {
+        w.write_sample(*x).map_err(|e| e.to_string())?;
     }
     w.finalize().map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
-    let meta = serde_json::to_string(&TrackFile { len_beats: job.len_beats }).map_err(|e| e.to_string())?;
+    let meta = serde_json::to_string(&TrackFile { len_beats }).map_err(|e| e.to_string())?;
     std::fs::write(p.with_extension("json"), meta).map_err(|e| e.to_string())
 }
 
@@ -582,6 +657,45 @@ mod tests {
         assert!(remote.snap.has_loop[0], "track 1 has a loop");
         assert_eq!(remote.snap.states[0], TState::Playing);
         assert!(out > 0.2, "the loop plays back ({out})");
+    }
+
+    #[test]
+    fn the_editor_gets_a_loop_and_puts_an_edit_back() {
+        let sr = 48000.0;
+        let cfg = LoopCfg { monitor: false, quantize: Quantize::Off, ..Default::default() };
+        let (mut st, mut remote) = new(sr, 512, &cfg);
+        let mut ctx = Ctx::new(sr, 120.0);
+        run(&mut st, &mut ctx, 8, 0.0);
+        remote.poll();
+        remote.action(Action::RecPlay(0));
+        run(&mut st, &mut ctx, 200, 0.4);
+        remote.action(Action::RecPlay(0)); // dub
+        run(&mut st, &mut ctx, 4, 0.0);
+        remote.action(Action::RecPlay(0)); // play
+        let mut got = None;
+        for _ in 0..300 {
+            run(&mut st, &mut ctx, 2, 0.0);
+            remote.poll();
+            if let Some(x) = remote.audio(0) {
+                got = Some(x);
+                break;
+            }
+        }
+        let (audio, beats) = got.expect("the loop's audio reaches the editor");
+        let n = audio.len() / 2;
+        assert!(n > 40_000 && audio[n] > 0.3, "{n} frames");
+        assert_eq!(remote.snap.states[0], TState::Playing);
+        // keep the first half: the track gets shorter, keeps playing, and the editor sees it at once
+        let half = crate::wavedit::apply(&audio, crate::wavedit::Op::Trim, 0, n / 2, None).unwrap().audio.unwrap();
+        remote.replace(0, half, beats / 2.0);
+        assert_eq!(remote.audio(0).unwrap().0.len() / 2, n / 2);
+        for _ in 0..20 {
+            run(&mut st, &mut ctx, 2, 0.0);
+            remote.poll();
+        }
+        assert_eq!(remote.snap.len[0], n / 2);
+        assert_eq!(remote.snap.states[0], TState::Playing, "an edit doesn't stop the loop");
+        assert!(remote.audio(0).is_some(), "the editor can keep going");
     }
 
     #[test]

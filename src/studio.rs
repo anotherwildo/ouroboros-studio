@@ -180,7 +180,14 @@ pub struct Studio {
     pub io: (usize, usize),
     #[cfg(feature = "jam")]
     jam: Option<ouroboros_jam::client::Client>,
+    /// The waveform editor's clipboard (shared by every loop in every room).
+    clip: Option<Vec<f32>>,
+    /// Each loop's earlier versions, newest last, for the editor's Undo.
+    wave_undo: HashMap<(u32, usize), Vec<(std::sync::Arc<Vec<f32>>, f64)>>,
 }
+
+/// Undo steps kept per loop.
+const WAVE_UNDO: usize = 10;
 
 fn key(room: u32, id: u32) -> String {
     format!("{room}:{id}")
@@ -227,6 +234,8 @@ impl Studio {
             io: (board::HW_INPUTS, board::OUTPUTS),
             #[cfg(feature = "jam")]
             jam: None,
+            clip: None,
+            wave_undo: HashMap::new(),
         };
         let saved = st.home.join("session.json");
         let text = std::fs::read_to_string(&saved).ok();
@@ -753,6 +762,96 @@ impl Studio {
         Value::Null
     }
 
+    // ------------------------------------------------------- waveform editor
+
+    fn wave(&self, room: u32, t: usize) -> Result<(std::sync::Arc<Vec<f32>>, f64), String> {
+        let l = self.loops.get(&room).ok_or("No such room")?;
+        if l.snap.len.get(t).copied().unwrap_or(0) == 0 {
+            return Err("That loop is empty".into());
+        }
+        l.audio(t).ok_or_else(|| "The loop is still being recorded or saved; try again in a moment".into())
+    }
+
+    /// The waveform of a loop for the editor: `n` columns, its length and rate.
+    pub fn wave_json(&self, room: u32, t: usize, n: usize) -> Result<Value, String> {
+        let (a, beats) = self.wave(room, t)?;
+        let sr = self.loops.get(&room).map(|l| l.sample_rate()).unwrap_or(self.sr);
+        let undo = self.wave_undo.get(&(room, t)).map(|v| v.len()).unwrap_or(0);
+        Ok(json!({
+            "frames": crate::wavedit::frames(&a), "sr": sr, "beats": beats,
+            "peaks": crate::wavedit::peaks(&a, n), "undo": undo,
+            "clip": self.clip.as_ref().map(|c| crate::wavedit::frames(c)).unwrap_or(0),
+        }))
+    }
+
+    /// A loop (or the selected part) as a WAV file.
+    pub fn wave_wav(&self, room: u32, t: usize, a: usize, b: usize) -> Result<Vec<u8>, String> {
+        let (audio, _) = self.wave(room, t)?;
+        let sr = self.loops.get(&room).map(|l| l.sample_rate()).unwrap_or(self.sr);
+        crate::wavedit::to_wav(&audio, sr, a, b)
+    }
+
+    fn wave_put(&mut self, room: u32, t: usize, old: (std::sync::Arc<Vec<f32>>, f64), new: Vec<f32>, beats: f64) {
+        let u = self.wave_undo.entry((room, t)).or_default();
+        u.push(old);
+        if u.len() > WAVE_UNDO {
+            u.remove(0);
+        }
+        if let Some(l) = self.loops.get_mut(&room) {
+            l.replace(t, new, beats);
+        }
+        self.changed();
+    }
+
+    /// Edit a loop (frames `a..b` selected).
+    pub fn wave_edit(&mut self, room: u32, t: usize, op: crate::wavedit::Op, a: usize, b: usize) -> Result<(), String> {
+        let (audio, beats) = self.wave(room, t)?;
+        let ed = crate::wavedit::apply(&audio, op, a, b, self.clip.as_deref())?;
+        if let Some(c) = ed.clip {
+            self.clip = Some(c);
+        }
+        if let Some(new) = ed.audio {
+            // the loop's length in beats follows its length, so it stays in time
+            let ratio = crate::wavedit::frames(&new) as f64 / crate::wavedit::frames(&audio).max(1) as f64;
+            let nb = if beats > 0.0 { beats * ratio } else { 0.0 };
+            self.wave_put(room, t, (audio, beats), new, nb);
+        } else {
+            self.changed();
+        }
+        Ok(())
+    }
+
+    pub fn wave_undo(&mut self, room: u32, t: usize) -> Result<(), String> {
+        let (audio, beats) = self.wave_undo.get_mut(&(room, t)).and_then(|v| v.pop()).ok_or("Nothing to undo")?;
+        if let Some(l) = self.loops.get_mut(&room) {
+            l.replace(t, audio.to_vec(), beats);
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Load a WAV file into a loop (replacing what's there; Undo brings it back).
+    pub fn wave_import(&mut self, room: u32, t: usize, bytes: &[u8]) -> Result<(), String> {
+        let l = self.loops.get(&room).ok_or("No such room")?;
+        let sr = l.sample_rate();
+        let audio = crate::wavedit::from_wav(bytes, sr)?;
+        // a whole number of beats at the studio's tempo plays in time; anything else plays free
+        let fpb = sr as f64 * 60.0 / self.s.tempo.max(1.0) as f64;
+        let b = crate::wavedit::frames(&audio) as f64 / fpb;
+        let beats = if (b - b.round()).abs() < 0.02 * b.max(1.0) && b.round() >= 1.0 { b.round() } else { 0.0 };
+        let old = if l.snap.len.get(t).copied().unwrap_or(0) > 0 { self.wave(room, t).ok() } else { None };
+        match old {
+            Some(o) => self.wave_put(room, t, o, audio, beats),
+            None => {
+                if let Some(l) = self.loops.get_mut(&room) {
+                    l.replace(t, audio, beats);
+                }
+                self.changed();
+            }
+        }
+        Ok(())
+    }
+
     // ------------------------------------------------------------- presets
 
     pub fn save_board(&mut self, room: u32, name: &str) -> Result<(), String> {
@@ -1130,6 +1229,16 @@ impl Studio {
                 let a = crate::loops::parse_action(&s("do").unwrap_or_default(), t).ok_or("Unknown loop action")?;
                 self.loops.get_mut(&room).ok_or("No such room")?.action(a);
                 return Ok(()); // the state comes back with the live readings
+            }
+            "wave_edit" => {
+                let t = (u("track").unwrap_or(0) as usize).min(crate::loops::N - 1);
+                let op = s("op").and_then(|o| crate::wavedit::Op::parse(&o, f("db").unwrap_or(0.0))).ok_or("Unknown edit")?;
+                let n = |k: &str| a.get(k).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                self.wave_edit(room, t, op, n("start"), n("end"))?;
+            }
+            "wave_undo" => {
+                let t = (u("track").unwrap_or(0) as usize).min(crate::loops::N - 1);
+                self.wave_undo(room, t)?;
             }
             "loop_track" => {
                 let t = (u("track").unwrap_or(0) as usize).min(crate::loops::N - 1);

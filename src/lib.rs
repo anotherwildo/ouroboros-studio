@@ -11,6 +11,7 @@ pub mod mc6;
 #[cfg(feature = "jam")]
 pub mod jamio;
 pub mod midimix;
+pub mod wavedit;
 pub mod midi;
 pub mod studio;
 pub mod tutor;
