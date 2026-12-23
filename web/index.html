@@ -175,10 +175,112 @@ main{flex:1;overflow:auto;padding:16px 16px 180px}
 .tutor .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .tutor input{flex:1;min-width:0}
 select.tab.addroom{width:auto;cursor:pointer}
-.empty{max-width:520px;margin:12vh auto;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
+div.empty{max-width:520px;margin:12vh auto;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
+
+/* ===================== Hardware studio look ===================== */
+:root{
+  --bg:#13110f; --panel:#1d1a17; --panel2:#27221d; --line:#3b332a; --ink:#f2eadf; --dim:#b3a794; --faint:#7d7264;
+  --accent:#f2a541; --ok:#5fd38d; --bad:#ff5a4a; --led:#ff3b2b; --cable:#b8935a;
+  --metal:linear-gradient(180deg,#34312d,#24221f 55%,#1b1a18);
+  --brush:repeating-linear-gradient(90deg,rgba(255,255,255,.025) 0 1px,transparent 1px 3px);
+  --screw:radial-gradient(circle at 40% 35%,#d9d4cb 0 1.5px,#8d867b 2.5px,#3a3631 4px,transparent 4.5px);
+  --wood:repeating-linear-gradient(92deg,#6a4529 0 6px,#5b3b22 6px 9px,#734c2e 9px 17px,#5f3e24 17px 21px);
+}
+html,body{background:radial-gradient(ellipse at 50% -10%,#2a221a 0,#13110f 60%) fixed,var(--bg)}
+button{background:linear-gradient(180deg,#2f2a24,#211d19);border:1px solid #453b30;box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 1px 0 #000a}
+button:hover{border-color:#6a5a45}
+button:active{box-shadow:inset 0 2px 4px #000a;transform:translateY(1px)}
+button.primary{background:linear-gradient(180deg,#ffbe5c,#e0912a);border-color:#ffbe5c;box-shadow:0 0 12px #f2a54155,inset 0 1px 0 #fff6}
+button.on{background:linear-gradient(180deg,#3a2a12,#2a1e0d);border-color:var(--accent);color:var(--accent);box-shadow:0 0 10px #f2a54144,inset 0 1px 0 #fff2}
+select,input[type=text],input[type=password],input[type=number]{background:#100e0c;border-color:#3b332a;box-shadow:inset 0 2px 4px #000a}
+input[type=number]{font-variant-numeric:tabular-nums;color:#ffb347;font-family:ui-monospace,"DejaVu Sans Mono",monospace;text-shadow:0 0 6px #f2a54188}
+input[type=range]{accent-color:var(--accent)}
+/* header: a rack unit with ears and screws */
+header{background:var(--brush),var(--metal);border-bottom:2px solid #0b0a09;box-shadow:0 2px 0 #3b332a,0 8px 18px #0008;padding-left:28px;padding-right:28px;gap:10px;
+  background-image:var(--screw),var(--screw),var(--brush),var(--metal);background-position:12px 50%,calc(100% - 12px) 50%,0 0,0 0;background-size:10px 10px,10px 10px,auto,auto;background-repeat:no-repeat,no-repeat,repeat,no-repeat}
+.brand{font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:#f6e7cf;text-shadow:0 1px 0 #000}
+.brand svg{color:var(--accent);filter:drop-shadow(0 0 4px #f2a54188)}
+.tab{border-radius:6px;font-size:13px;letter-spacing:.04em}
+.tab.sel{background:linear-gradient(180deg,#3a2a12,#251a0b);color:var(--accent);border-color:var(--accent);box-shadow:0 0 12px #f2a54155,inset 0 1px 0 #fff2}
+header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font-size:10.5px}
+/* LED ladder meters */
+.meter,.lmeter{height:10px;border-radius:2px;padding:1px;background:#0a0908;box-shadow:inset 0 1px 3px #000,0 1px 0 #ffffff10;position:relative}
+.meter::before,.lmeter::before{content:"";position:absolute;inset:1px;background:repeating-linear-gradient(90deg,#2a1612 0 4px,transparent 4px 6px);
+  background-image:repeating-linear-gradient(90deg,#1d2a1f 0 4px,transparent 4px 6px)}
+.meter i,.lmeter i{position:relative;border-radius:1px;background:linear-gradient(90deg,#4dff8f 0 65%,#ffd23f 65% 85%,#ff3b2b 85%);background-size:68px 100%;
+  -webkit-mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 6px);mask:repeating-linear-gradient(90deg,#000 0 4px,transparent 4px 6px);filter:drop-shadow(0 0 3px #4dff8f88)}
+.lmeter{height:8px}.lmeter i{background-size:100% 100%}
+/* room bar: the faceplate of the rack unit */
+.roombar{background-image:var(--screw),var(--screw),var(--brush),var(--metal);background-position:10px 50%,calc(100% - 10px) 50%,0 0,0 0;background-size:10px 10px,10px 10px,auto,auto;background-repeat:no-repeat,no-repeat,repeat,no-repeat;
+  border:1px solid #0b0a09;border-radius:6px;padding:10px 30px;box-shadow:inset 0 1px 0 #ffffff14,0 6px 14px #0007}
+.roombar h2{font-size:17px;letter-spacing:.12em;text-transform:uppercase;color:#f6e7cf;text-shadow:0 1px 0 #000;cursor:text}
+/* the pedalboard: rails inside a wooden frame */
+.board{border:10px solid transparent;border-radius:14px;
+  background:repeating-linear-gradient(180deg,#1c1b1a 0 34px,#2b2a28 34px 36px,#0c0c0b 36px 44px) padding-box,var(--wood) border-box;
+  box-shadow:inset 0 0 0 1px #000,inset 0 10px 24px #000c,0 14px 30px #000a,0 0 0 1px #2a1b0e}
+.jack{color:#c9b9a0;letter-spacing:.08em;text-transform:uppercase;font-size:10px}
+.jack .plug{width:26px;height:26px;background:radial-gradient(circle,#050505 0 4px,#c9c4ba 5px,#8b857a 8px,#3d3933 11px,#1a1816 13px);box-shadow:0 2px 4px #000a}
+.pedal{border-radius:10px;padding:14px 14px 12px;border:1px solid #0008;
+  box-shadow:0 12px 22px rgba(0,0,0,.6),0 3px 0 rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.28),inset 0 -3px 0 rgba(0,0,0,.35),inset 0 0 30px rgba(0,0,0,.18)}
+.pedal::before{content:"";position:absolute;inset:4px;pointer-events:none;border-radius:7px;
+  background:var(--screw),var(--screw),var(--screw),var(--screw);background-size:9px 9px;background-repeat:no-repeat;
+  background-position:0 0,100% 0,0 100%,100% 100%;opacity:.85}
+.pedal::after{height:6px;border-radius:3px;background:linear-gradient(180deg,#e0c08a,var(--cable) 50%,#6e5530);box-shadow:0 2px 3px #000a}
+.pedal .name{font-size:12px;letter-spacing:.12em;text-transform:uppercase;text-shadow:0 1px 0 rgba(0,0,0,.35)}
+.pedal.light .name{text-shadow:0 1px 0 rgba(255,255,255,.35)}
+.led{width:11px;height:11px;background:radial-gradient(circle at 40% 35%,#6a2018,#2a0a07);box-shadow:inset 0 1px 2px #000,0 0 0 2px #0005}
+.led.lit{background:radial-gradient(circle at 40% 35%,#fff 0 1.5px,#ff7a62 2.5px,var(--led) 5px);box-shadow:0 0 10px var(--led),0 0 18px #ff3b2b88,0 0 0 2px #0005}
+.knob svg{width:48px;height:48px;filter:drop-shadow(0 3px 2px rgba(0,0,0,.5))}
+.knob .lab{text-transform:uppercase;letter-spacing:.08em;font-size:9px;font-weight:700}
+.knob .val{font-family:ui-monospace,"DejaVu Sans Mono",monospace}
+.stomp{width:44px;height:44px;background:radial-gradient(circle at 38% 32%,#ffffff 0 2px,#e9e6e0 4px,#a8a399 45%,#5d5850 70%,#2c2925);
+  box-shadow:0 0 0 4px #1d1b18,0 0 0 5px #ffffff22,0 5px 0 4px #0c0b0a,0 8px 12px 4px #0009}
+.stomp:active{box-shadow:0 0 0 4px #1d1b18,0 0 0 5px #ffffff22,0 1px 0 4px #0c0b0a}
+.add{border:2px dashed #5b4a37;background:#0006;color:#c9b9a0;letter-spacing:.06em}
+.add:hover{border-color:var(--accent);color:var(--accent)}
+.tuner .n{font-family:ui-monospace,"DejaVu Sans Mono",monospace;color:#7dffae;text-shadow:0 0 10px #4dff8f99;background:#071009;border-radius:6px;box-shadow:inset 0 2px 6px #000}
+/* loop tracks: a looper rack with a channel strip per track */
+.loops{border:1px solid #0b0a09;border-radius:8px;box-shadow:inset 0 1px 0 #ffffff12,0 10px 22px #0008;padding:14px 30px;
+  background-image:var(--screw),var(--screw),var(--screw),var(--screw),var(--brush),var(--metal);background-size:10px 10px,10px 10px,10px 10px,10px 10px,auto,auto;
+  background-position:9px 9px,calc(100% - 9px) 9px,9px calc(100% - 9px),calc(100% - 9px) calc(100% - 9px),0 0,0 0;background-repeat:no-repeat,no-repeat,no-repeat,no-repeat,repeat,no-repeat}
+.loopbar h3{letter-spacing:.14em;text-transform:uppercase;font-size:14px;color:#f6e7cf}
+.beats i{width:11px;height:11px;background:radial-gradient(circle at 40% 35%,#3b2a14,#1a1208);border-color:#000}
+.beats i.now{background:radial-gradient(circle at 40% 35%,#fff 0 1px,#ffc060 3px,var(--accent));box-shadow:0 0 8px var(--accent)}
+.beats i.one.now{background:radial-gradient(circle at 40% 35%,#fff 0 1px,#9effc4 3px,var(--ok));box-shadow:0 0 8px var(--ok)}
+.ltrack{background:linear-gradient(180deg,#1a1714,#141210);border:1px solid #000;box-shadow:inset 0 1px 0 #ffffff0d,inset 0 0 0 1px #2f2820;border-radius:8px}
+.ltrack .top b{letter-spacing:.1em;text-transform:uppercase;font-size:11px;color:#d9ccb8}
+.recbtn{border-radius:8px;border:2px solid #000;background:linear-gradient(180deg,#2a2622,#1a1714);box-shadow:inset 0 1px 0 #ffffff14,0 3px 0 #000;letter-spacing:.1em;text-transform:uppercase;font-size:14px}
+.recbtn.recording{background:linear-gradient(180deg,#7a1e16,#4a110c);border-color:#ff5a4a;color:#ffd0ca;box-shadow:0 0 16px #ff3b2b88,inset 0 1px 0 #fff3}
+.recbtn.overdubbing{background:linear-gradient(180deg,#6e5112,#45320a);border-color:var(--accent);color:#ffe3ad;box-shadow:0 0 16px #f2a54188,inset 0 1px 0 #fff3}
+.recbtn.playing{background:linear-gradient(180deg,#165c3a,#0d3a24);border-color:var(--ok);color:#c4f7da;box-shadow:0 0 16px #5fd38d77,inset 0 1px 0 #fff3}
+.recbtn.stopped{background:linear-gradient(180deg,#2d2924,#1d1a17);color:var(--ink)}
+/* expression dock: a treadle on a wood-trimmed tray */
+.dock{background-image:var(--brush),var(--metal);border-top:5px solid transparent;border-image:var(--wood) 5;box-shadow:0 -10px 24px #000a}
+.exp-pedal .track{border-radius:8px;background:linear-gradient(90deg,#1a1816,#2e2a26 50%,#1a1816);border:1px solid #000;box-shadow:inset 0 0 10px #000,0 2px 0 #ffffff10}
+.exp-pedal .fill{background:linear-gradient(#f2a54166,#f2a54118);border-radius:0 0 8px 8px}
+.exp-pedal .tread{height:20px;background:repeating-linear-gradient(90deg,#3a3633 0 3px,#1c1a18 3px 6px);border:1px solid #000;box-shadow:0 3px 6px #000c,inset 0 1px 0 #ffffff22}
+.target{background:linear-gradient(180deg,#221e1a,#1a1714);border:1px solid #000}
+.ptab.sel{background:linear-gradient(180deg,#3a2a12,#251a0b);color:var(--accent);border-color:var(--accent)}
+.ptab.sel .small{color:var(--accent)}
+/* sheets, tutor and editor match the gear */
+.sheet .box,.tutor{background-image:var(--brush),linear-gradient(180deg,#221e1a,#181512);border-color:#3b332a}
+.param{background:#13110f;border:1px solid #000;box-shadow:inset 0 1px 3px #0009}
+.item:hover{border-color:var(--accent)}
+.wave .wcanvas{background:#070908;border:1px solid #000;box-shadow:inset 0 0 0 1px #2f2820,inset 0 4px 14px #000}
+.wave .wgroup{background-image:var(--brush),var(--metal);border-color:#000}
+.toast{background:#1d1a17;border-color:var(--accent);box-shadow:0 0 16px #f2a54144}
+@media(max-width:640px){
+  header,.roombar{padding-left:22px;padding-right:22px;background-position:8px 12px,calc(100% - 8px) 12px,0 0,0 0}
+  .board{border-width:7px}
+  .loops{padding:12px 18px}
+}
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <radialGradient id="kSkirt" cx="40%" cy="30%" r="75%"><stop offset="0" stop-color="#6b6660"/><stop offset=".55" stop-color="#2b2826"/><stop offset="1" stop-color="#0d0c0b"/></radialGradient>
+  <radialGradient id="kCap" cx="38%" cy="30%" r="80%"><stop offset="0" stop-color="#f4f1ea"/><stop offset=".35" stop-color="#b9b4aa"/><stop offset=".8" stop-color="#5f5a52"/><stop offset="1" stop-color="#36322d"/></radialGradient>
+</defs></svg>
 <header>
   <div class="brand"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 12l-3-3m3 3l3-3" transform="translate(-3 0)"/></svg>Ouroboros Studio</div>
   <div class="tabs" id="tabs"></div>
@@ -512,8 +614,10 @@ function knob(R, s, sp, i) {
   };
   const svg = `<svg viewBox="0 0 46 46"><path d="${arc(-135, 135)}" stroke="rgba(0,0,0,.35)" stroke-width="4" fill="none" stroke-linecap="round"/>
     <path d="${arc(-135, Math.max(-134.9, a))}" stroke="currentColor" stroke-width="4" fill="none" stroke-linecap="round" opacity=".9"/>
-    <circle cx="23" cy="23" r="12" fill="#1b1b1b" stroke="#000" stroke-opacity=".4"/>
-    <line x1="23" y1="23" x2="${23 + 10 * Math.sin(a * Math.PI / 180)}" y2="${23 - 10 * Math.cos(a * Math.PI / 180)}" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+    <circle cx="23" cy="23" r="14" fill="url(#kSkirt)" stroke="#000" stroke-opacity=".6"/>
+    <circle cx="23" cy="23" r="12.6" fill="none" stroke="#000" stroke-opacity=".45" stroke-width="2" stroke-dasharray="1.1 1.3"/>
+    <circle cx="23" cy="23" r="9" fill="url(#kCap)" stroke="#000" stroke-opacity=".35"/>
+    <line x1="23" y1="23" x2="${23 + 12 * Math.sin(a * Math.PI / 180)}" y2="${23 - 12 * Math.cos(a * Math.PI / 180)}" stroke="#141210" stroke-width="2.4" stroke-linecap="round"/></svg>`;
   const wrap = el("div", {class: "knob", title: sp.label + " (double-click to reset)"});
   wrap.innerHTML = svg;
   const vEl = el("span", {class: "val", id: `v-${s.id}-${i}`}, fmt(sp, v));
@@ -537,7 +641,7 @@ function knob(R, s, sp, i) {
       const na = a0 + 270 * nu;
       knobSvg.querySelectorAll("path")[1].setAttribute("d", arc(-135, Math.max(-134.9, na)));
       const ln = knobSvg.querySelector("line");
-      ln.setAttribute("x2", 23 + 10 * Math.sin(na * Math.PI / 180)); ln.setAttribute("y2", 23 - 10 * Math.cos(na * Math.PI / 180));
+      ln.setAttribute("x2", 23 + 12 * Math.sin(na * Math.PI / 180)); ln.setAttribute("y2", 23 - 12 * Math.cos(na * Math.PI / 180));
       const now = performance.now();
       if (now - last > 25) { last = now; send({type: "set", room: R.id, id: s.id, index: i, value: nv}); }
     };
@@ -663,7 +767,7 @@ function loopsPanel(R) {
     el("button", {onclick: () => openFootswitches(R)}, "Footswitches" + (lc.footswitches.length ? ` (${lc.footswitches.length})` : "")));
   const grid = el("div", {class: "ltracks"});
   for (let t = 0; t < 6; t++) {
-    const ring = el("div", {}); ring.innerHTML = `<svg class="ring" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="none" stroke="#2a3039" stroke-width="3"/><circle id="lr-${t}" cx="11" cy="11" r="8" fill="none" stroke="var(--ok)" stroke-width="3" stroke-dasharray="0 51" transform="rotate(-90 11 11)"/></svg>`;
+    const ring = el("div", {}); ring.innerHTML = `<svg class="ring" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="none" stroke="#2b241d" stroke-width="3"/><circle id="lr-${t}" cx="11" cy="11" r="8" fill="none" stroke="var(--ok)" stroke-width="3" stroke-dasharray="0 51" transform="rotate(-90 11 11)"/></svg>`;
     grid.append(el("div", {class: "ltrack"},
       el("div", {class: "top"}, el("b", {}, `Track ${t + 1}`), ring),
       el("button", {class: "recbtn", id: `lb-${t}`, onclick: () => act("rec_play", t)}, "Rec"),

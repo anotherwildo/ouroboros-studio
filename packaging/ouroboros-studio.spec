@@ -2,7 +2,7 @@
 # Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
 # (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
-%global fallback_version 0.5.1
+%global fallback_version 0.5.2
 %global debug_package %{nil}
 
 Name:           ouroboros-studio
@@ -120,6 +120,10 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %license LICENSE
 
 %changelog
+* Wed Dec 23 2026 anotherwildo - 0.5.2-1
+- Hardware studio look: rack faceplates, pedals with screws and real knobs, a wooden pedalboard, LED meters, a looper rack
+- Fix: empty loop tracks no longer squash their Rec buttons
+
 * Tue Dec 22 2026 anotherwildo - 0.5.1-1
 - Jam: partners no longer hear themselves back; the studio sends its mix minus their rooms
 - Waveform editor for every loop: trim, cut, copy, paste, silence, fades, normalize, gain, reverse, half/double speed, WAV import and export, undo
