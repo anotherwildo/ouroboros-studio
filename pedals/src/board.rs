@@ -303,6 +303,9 @@ pub struct Engine {
     jam: Option<Box<dyn JamIo>>,
     /// each jam partner's sound this block (left, right per slot)
     jam_in: Vec<Vec<f32>>,
+    /// what goes out to the jam: the master mix minus the jam partners' own
+    /// rooms (they hear each other from the server, and themselves never)
+    jam_send: [Vec<f32>; 2],
 }
 
 impl Engine {
@@ -343,6 +346,7 @@ impl Engine {
             direct: (0..OUTPUTS).map(|_| vec![0.0; DIRECT_LEN]).collect(),
             jam: None,
             jam_in: (0..JAM_SLOTS * 2).map(|_| vec![0.0; max_block]).collect(),
+            jam_send: [vec![0.0; max_block], vec![0.0; max_block]],
         };
         (e, Remote { tx: ctx, rx: mrx, trash: trx })
     }
@@ -638,6 +642,11 @@ impl Engine {
                 j.partner(k, &mut a[2 * k][..n], &mut b[0][..n]);
             }
         }
+        let sending = self.jam.is_some();
+        if sending {
+            self.jam_send[0][..n].fill(0.0);
+            self.jam_send[1][..n].fill(0.0);
+        }
         let off = off as usize;
         let ctx = Ctx { sr: self.sr, tempo: self.clock.tempo, beat: self.clock.beat, inserts };
         let fade_step = n as f32 / (0.006 * self.sr);
@@ -699,6 +708,7 @@ impl Engine {
                 OutputSel::Stereo(c) => (c, c + 1),
             };
             let direct = off + n <= DIRECT_LEN && dl < OUTPUTS && dr < OUTPUTS;
+            let to_jam = sending && !matches!(room.input, InputSel::Jam(_));
             for i in 0..n {
                 let g = room.level.next() * if room.mute { 0.0 } else { 1.0 };
                 let (a, b) = (bl[i] * g * pl, br[i] * g * pr);
@@ -707,6 +717,10 @@ impl Engine {
                     OutputSel::Master => {
                         out_l[i] += a;
                         out_r[i] += b;
+                        if to_jam {
+                            self.jam_send[0][i] += a;
+                            self.jam_send[1][i] += b;
+                        }
                     }
                     OutputSel::Mono(_) if direct => self.direct[dl][off + i] += (a + b) * 0.5,
                     OutputSel::Stereo(_) if direct => {
@@ -722,12 +736,16 @@ impl Engine {
             let g = self.master.next();
             out_l[i] *= g;
             out_r[i] *= g;
+            if sending {
+                self.jam_send[0][i] *= g;
+                self.jam_send[1][i] *= g;
+            }
             self.peak_master[0] = self.peak_master[0].max(out_l[i].abs());
             self.peak_master[1] = self.peak_master[1].max(out_r[i].abs());
         }
-        // the master mix goes to the jam partners
+        // the master mix, minus the partners' own rooms, goes to the jam
         if let Some(j) = self.jam.as_mut() {
-            j.send(&out_l[..n], &out_r[..n], self.sr);
+            j.send(&self.jam_send[0][..n], &self.jam_send[1][..n], self.sr);
         }
         self.clock.advance(n, off as u32);
         self.since_report += n;
@@ -793,6 +811,37 @@ mod tests {
         e.process(&refs, &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
         e.process(&refs, &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
         assert!(l[200].abs() < 1e-3);
+    }
+
+    /// Records what the studio sends to the jam.
+    struct SentJam(std::sync::Arc<std::sync::Mutex<f32>>);
+    impl JamIo for SentJam {
+        fn partner(&mut self, _slot: usize, l: &mut [f32], r: &mut [f32]) {
+            l.fill(0.25);
+            r.fill(0.25);
+        }
+        fn send(&mut self, l: &[f32], _r: &[f32], _sr: f32) {
+            *self.0.lock().unwrap() = l[l.len() / 2];
+        }
+    }
+
+    #[test]
+    fn partners_never_hear_themselves_back() {
+        let sr = 48000.0;
+        let (mut e, mut remote) = Engine::new(sr, 256);
+        // your guitar on input 1, and a room playing jam partner 1, both in the master
+        remote.send(Cmd::AddRoom(Room::new(1, InputSel::Mono(0), sr, 256)));
+        remote.send(Cmd::AddRoom(Room::new(2, InputSel::Jam(0), sr, 256)));
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(0.0));
+        remote.send(Cmd::Jam(Some(Box::new(SentJam(sent.clone())))));
+        let x = vec![0.5; 256];
+        let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+        for _ in 0..20 {
+            e.process(&[&x], &mut l, &mut r, std::iter::empty(), std::ptr::null_mut());
+        }
+        // you hear both (0.5 + 0.25); the jam gets only your guitar
+        assert!((l[128] - 0.75).abs() < 1e-3, "{}", l[128]);
+        assert!((*sent.lock().unwrap() - 0.5).abs() < 1e-3, "{}", *sent.lock().unwrap());
     }
 
     fn run(e: &mut Engine, x: &[f32]) -> Vec<f32> {
