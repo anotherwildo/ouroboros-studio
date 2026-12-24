@@ -1,5 +1,5 @@
 //! Ouroboros Pedalboard: Ouroboros Studio's pedalboard as a CLAP/VST3 plugin
-//! and a standalone app (Linux and macOS). Same engine, same pedals, and the
+//! and a standalone app (Linux, macOS and Windows). Same engine, same pedals, and the
 //! same board and pedal presets as the studio's rooms.
 
 mod control;

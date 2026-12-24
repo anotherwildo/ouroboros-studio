@@ -3,7 +3,7 @@ name = "ouroboros-sampler"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Ouroboros Sampler: plays your sound library (SFZ, SoundFonts, folders of WAV recordings) from MIDI, as a CLAP/VST3 instrument and a standalone app, for Linux and macOS"
+description = "Ouroboros Sampler: plays your sound library (SFZ, SoundFonts, folders of WAV recordings) from MIDI, as a CLAP/VST3 instrument and a standalone app, for Linux, macOS and Windows"
 repository = "https://github.com/anotherwildo/ouroboros-studio"
 
 [lib]

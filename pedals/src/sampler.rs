@@ -1116,7 +1116,7 @@ pub fn list_sounds(lib: &Path) -> Vec<String> {
             }
         }
         let ext = |p: &Path, x: &str| p.extension().map(|e| e.eq_ignore_ascii_case(x)).unwrap_or(false);
-        let rel = |p: &Path| p.strip_prefix(lib).map(|r| r.to_string_lossy().to_string()).ok();
+        let rel = |p: &Path| p.strip_prefix(lib).map(crate::preset::rel_name).ok();
         out.extend(files.iter().filter(|p| ext(p, "sf2")).filter_map(|p| rel(p)));
         let sfz: Vec<&PathBuf> = files.iter().filter(|p| ext(p, "sfz")).collect();
         if !sfz.is_empty() {

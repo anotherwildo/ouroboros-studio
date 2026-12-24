@@ -131,8 +131,8 @@ IR from the library's `irs/` folder; it's saved with your project.
 cargo xtask bundle ouroboros-vocal-booth --release   # target/bundled/: app, .clap, .vst3
 ```
 
-The macOS build (Apple Silicon and Intel) is on the releases page with the
-Pedalboard's.
+The macOS build (Apple Silicon and Intel) and the Windows installer are on the
+releases page with the Pedalboard's.
 
 ## Acoustic space
 
@@ -172,7 +172,7 @@ causes a dropout.
 ## The pedalboard as a plugin
 
 **Ouroboros Pedalboard** is the same board as a CLAP/VST3 plugin and a
-standalone app, for Linux and macOS (Apple Silicon and Intel). It has every
+standalone app, for Linux, macOS (Apple Silicon and Intel) and Windows. It has every
 pedal except the two that need the studio's interface and MIDI links (the
 outboard insert and the TAE pedal), and LV2 plugins on Linux.
 
@@ -187,8 +187,8 @@ outboard insert and the TAE pedal), and LV2 plugins on Linux.
 - Delays and modulation follow the DAW's tempo. The board is saved in your project.
 
 Build it with `cargo xtask bundle ouroboros-pedalboard --release` (Linux needs
-the X11 and GL development packages, like Ouroboros). The **Pedalboard plugin**
-workflow builds the macOS version and attaches it to each `v*` release.
+the X11 and GL development packages, like Ouroboros). The **Plugins**
+workflow builds the macOS and Windows versions and attaches them to each `v*` release.
 
 ## Pedals
 
@@ -225,7 +225,7 @@ Put a **Sampler** pedal on any room's board (a Keys room with no input is the us
 
 ### Ouroboros Sampler (app and plugin)
 
-The Sampler is also its own app and a CLAP/VST3 **instrument plugin** for any DAW (Ardour, Bitwig, Reaper, Ouroboros…). It plays the same sound library (`sounds` in `~/Music/Ouroboros Studio`): pick a sound, and a SoundFont's preset, at the top of its window; every control is a DAW parameter, and the sound is saved with the project.
+The Sampler is also its own app and a CLAP/VST3 **instrument plugin** for any DAW. On macOS and Windows the app plays from any MIDI keyboard you plug in, before or after opening it; on Linux, connect one in qpwgraph. It plays the same sound library (`sounds` in `~/Music/Ouroboros Studio`): pick a sound, and a SoundFont's preset, at the top of its window; every control is a DAW parameter, and the sound is saved with the project.
 
 ### Compose
 
@@ -282,6 +282,16 @@ CLAP and VST3 plugins):
 - **macOS:** the pedalboard (app, CLAP and VST3, for Apple Silicon and Intel)
   is on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases).
   The studio itself builds from source on a Mac (below).
+- **Windows 10 or 11:** the Pedalboard, Vocal Booth and Sampler each have a setup
+  program on the same page, with the app and the CLAP and VST3 plugins. Until they're
+  signed, Windows warns you: click **More info**, then **Run anyway**. The studio itself
+  isn't on Windows yet.
+
+The Pedalboard and Vocal Booth apps play your default audio input through your default
+output as soon as they open, so use headphones with a microphone. On Windows, sound that
+goes through the app has some extra delay; for the least, use the plugin in a DAW with
+your interface's ASIO driver. If an app hears nothing, `log.txt` in
+`%APPDATA%\ouroboros-pedalboard` (or `-vocal-booth`, `-sampler`) says which devices it opened.
 
 **Ouroboros Studio** in the app menu starts the studio and opens it in your
 browser. Choosing it again while the studio runs just opens the browser.
