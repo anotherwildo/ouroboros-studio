@@ -71,22 +71,35 @@ jobs:
       - name: Build (universal)
         run: cargo xtask bundle-universal ${{ matrix.plugin.package }} --release
       - name: Package
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           set -e
           ver=$(sed -n 's/^version = "\(.*\)"/\1/p' ${{ matrix.plugin.dir }}/Cargo.toml | head -1)
           out="dist/$NAME"
           mkdir -p "$out"
           cp -R "target/bundled/$NAME.clap" "target/bundled/$NAME.vst3" "target/bundled/$NAME.app" "$out/"
-          # ad-hoc signatures: Apple Silicon won't run unsigned code at all
-          for f in "$out"/*; do codesign --force --deep -s - "$f"; done
+          # macOS only lets an app use the audio input if it says why
+          /usr/libexec/PlistBuddy -c "Delete :NSMicrophoneUsageDescription" "$out/$NAME.app/Contents/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string $NAME listens to your audio input." "$out/$NAME.app/Contents/Info.plist"
+          # signed and notarized once the Apple secrets exist, ad-hoc until then
+          packaging/macos/sign.sh "$out"/*
           lipo -info "$out/$NAME.clap/Contents/MacOS/$NAME"
           {
             echo "$NAME for macOS (Apple Silicon and Intel)"
             echo
             echo "Plugins: copy \"$NAME.clap\" to ~/Library/Audio/Plug-Ins/CLAP"
             echo "and \"$NAME.vst3\" to ~/Library/Audio/Plug-Ins/VST3."
-            echo "Standalone: drag \"$NAME.app\" to Applications. The first"
-            echo "time, right-click it and choose Open (it isn't notarized)."
+            echo "Standalone: drag \"$NAME.app\" to Applications."
+            if [ -z "$APPLE_CERT_P12" ]; then
+              echo "It isn't notarized, so the first time, open it, then go to System"
+              echo "Settings > Privacy & Security and click Open Anyway."
+            fi
             echo
             echo "Captures, IRs and presets live in ~/Music/Ouroboros Studio, shared with"
             echo "Ouroboros Studio and the rest of the Ouroboros suite."
