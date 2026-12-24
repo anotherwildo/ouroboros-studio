@@ -1,5 +1,5 @@
 //! Ouroboros Vocal Booth: a vocal chain in a room, as a CLAP/VST3 plugin and a
-//! standalone app (Linux and macOS).
+//! standalone app (Linux, macOS and Windows).
 //!
 //! strip → de-esser → Tune → compressor → doubler → acoustic space → output
 //!

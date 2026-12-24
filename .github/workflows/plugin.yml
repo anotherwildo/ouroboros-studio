@@ -1,8 +1,8 @@
 # The suite's plugins from this repository (Ouroboros Pedalboard, Ouroboros
 # Vocal Booth and Ouroboros Sampler): built and checked with the CLAP validator on Linux, and built
 # for macOS (Apple Silicon and Intel in one) as a CLAP, a VST3 and a standalone
-# app. Each macOS zip is kept as a build artifact, and attached to the release
-# when a v* tag is pushed. Another plugin is one more line in the matrix.
+# app, and for Windows as an installer with the same three. Each macOS zip and Windows
+# installer is kept as a build artifact, and attached to the release when a v* tag is pushed. Another plugin is one more line in the matrix.
 name: Plugins
 on:
   push:
@@ -69,7 +69,9 @@ jobs:
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - run: cargo test --release -p ouroboros-pedals -p ${{ matrix.plugin.package }}
       - name: Build (universal)
-        run: cargo xtask bundle-universal ${{ matrix.plugin.package }} --release
+        run: |
+          eval "$(packaging/native-audio.sh)"     # so the app hears the default input and MIDI keyboards
+          cargo xtask bundle-universal ${{ matrix.plugin.package }} --release --config "$NATIVE_AUDIO_CONFIG"
       - name: Package
         env:
           APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
@@ -122,3 +124,112 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber || gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$GITHUB_REF_NAME"
+
+  windows:
+    # like the Mac jobs, for releases and by hand only
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        plugin:
+          - { package: ouroboros-pedalboard, name: "Ouroboros Pedalboard", dir: plugin, zip: Ouroboros-Pedalboard }
+          - { package: ouroboros-vocal-booth, name: "Ouroboros Vocal Booth", dir: vocalbooth, zip: Ouroboros-Vocal-Booth }
+          - { package: ouroboros-sampler, name: "Ouroboros Sampler", dir: sampler, zip: Ouroboros-Sampler }
+    name: windows (${{ matrix.plugin.name }})
+    env:
+      NAME: ${{ matrix.plugin.name }}
+      # nothing else needs to be installed: Microsoft's C++ runtime is linked in
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo test --release -p ouroboros-pedals -p ${{ matrix.plugin.package }}
+      - name: Build
+        shell: bash
+        run: |
+          eval "$(packaging/native-audio.sh)"
+          cargo xtask bundle ${{ matrix.plugin.package }} --release --config "$NATIVE_AUDIO_CONFIG"
+          mkdir -p dist/windows
+          cp -r "target/bundled/$NAME.exe" "target/bundled/$NAME.clap" "target/bundled/$NAME.vst3" dist/windows/
+          ls -laR dist/windows
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path ${{ matrix.plugin.dir }}\Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          choco install rcedit -y --no-progress | Out-Null
+          rcedit "dist\windows\$env:NAME.exe" --set-icon packaging\windows\${{ matrix.plugin.package }}.ico --set-file-version $ver --set-product-version $ver `
+            --set-version-string ProductName $env:NAME --set-version-string FileDescription $env:NAME --set-version-string CompanyName "William Maitland"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DName=$env:NAME" "/DZip=${{ matrix.plugin.zip }}" "/DIcon=${{ matrix.plugin.package }}" "/DVersion=$ver" packaging\windows\suite-app.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "SETUP=dist/${{ matrix.plugin.zip }}-$ver-Windows-Setup.exe" >> $env:GITHUB_ENV
+      - name: Install it and check the plugins
+        shell: pwsh
+        run: |
+          $p = Start-Process $env:SETUP -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru
+          if (-not $p.WaitForExit(180000) -or $p.ExitCode) { throw "installing failed: $($p.ExitCode)" }
+          $app = "$env:ProgramFiles\$env:NAME\$env:NAME.exe"
+          $clap = "$env:CommonProgramFiles\CLAP\$env:NAME.clap"
+          $vst3 = "$env:CommonProgramFiles\VST3\$env:NAME.vst3\Contents\x86_64-win\$env:NAME.vst3"
+          foreach ($f in $app, $clap, $vst3) { if (-not (Test-Path $f)) { throw "missing $f" } }
+          gh release download 0.3.2 -R free-audio/clap-validator -p "*windows*" -O cv.zip
+          Expand-Archive cv.zip cv
+          & (Get-ChildItem cv -Recurse -Filter clap-validator.exe)[0].FullName validate $clap
+          if ($LASTEXITCODE) { throw "the CLAP validator found a problem" }
+          Add-Type -Namespace W -Name K -MemberDefinition '[DllImport("kernel32", SetLastError=true, CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibrary(string f); [DllImport("kernel32", CharSet=CharSet.Ansi)] public static extern IntPtr GetProcAddress(IntPtr m, string n);'
+          $m = [W.K]::LoadLibrary($vst3); if ($m -eq 0) { throw "can't load $vst3" }
+          if ([W.K]::GetProcAddress($m, "GetPluginFactory") -eq 0) { throw "GetPluginFactory missing" }
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Open the window
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          # GitHub's machines have no graphics card, so give this copy a software one (Mesa);
+          # real PCs have their own
+          gh release download -R pal1000/mesa-dist-win -p "mesa3d-*-release-msvc.7z" -O mesa.7z
+          7z x mesa.7z -omesa -y | Out-Null
+          mkdir try | Out-Null
+          Copy-Item "$env:ProgramFiles\$env:NAME\$env:NAME.exe" try\
+          Copy-Item mesa\x64\*.dll try\
+          $p = Start-Process "try\$env:NAME.exe" -PassThru
+          $start = Get-Date
+          do {
+            Start-Sleep 1; $p.Refresh()
+          } until ($p.HasExited -or $p.MainWindowTitle -like "$env:NAME*" -or ((Get-Date) - $start).TotalSeconds -gt 60)
+          Start-Sleep 5; $p.Refresh()
+          $log = "$env:APPDATA\${{ matrix.plugin.package }}\log.txt"
+          if (Test-Path $log) { "log:"; Get-Content $log }
+          if ($p.HasExited) { throw "it closed by itself: $($p.ExitCode)" }
+          "window: '$($p.MainWindowTitle)' after $([int]((Get-Date) - $start).TotalSeconds) s"
+          if ($p.MainWindowTitle -notlike "$env:NAME*") { throw "no window" }
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
+          $img.Save("$PWD\window.png")
+          python -c "from PIL import Image; im = Image.open('window.png').convert('RGB'); print('screen', im.size, 'colours', len(set(im.getdata())))"
+          $p.CloseMainWindow() | Out-Null
+          if (-not $p.WaitForExit(15000)) { $p.Kill(); throw "it didn't close" }
+          "closed"
+      - name: Uninstall
+        shell: pwsh
+        run: |
+          Start-Process "$env:ProgramFiles\$env:NAME\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 5
+          foreach ($f in "$env:ProgramFiles\$env:NAME\$env:NAME.exe", "$env:CommonProgramFiles\CLAP\$env:NAME.clap") { if (Test-Path $f) { throw "$f is still there" } }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.plugin.zip }}-Windows
+          path: ${{ env.SETUP }}
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$SETUP" --clobber || gh release create "$GITHUB_REF_NAME" "$SETUP" --title "$GITHUB_REF_NAME"

@@ -5,6 +5,7 @@
 //! with the looper.
 pub use ouroboros_engine::fx;
 pub use ouroboros_engine::platform;
+pub mod app;
 
 pub mod amp;
 pub mod board;

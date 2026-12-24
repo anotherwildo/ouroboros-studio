@@ -152,6 +152,13 @@ pub fn load_pedal(lib: &Path, kind: &str, name: &str) -> Result<BTreeMap<String,
     serde_json::from_str(&t).map_err(|e| e.to_string())
 }
 
+/// A file's path in the library, as it's saved: with forward slashes on every system
+/// (Windows takes those too), so a project opens anywhere.
+pub fn rel_name(rel: &Path) -> String {
+    let s = rel.to_string_lossy();
+    if cfg!(windows) { s.replace('\\', "/") } else { s.into_owned() }
+}
+
 /// Files under `dir` with one of the extensions, as paths relative to `dir`.
 pub fn list(dir: &Path, ext: &[&str]) -> Vec<String> {
     fn walk(base: &Path, d: &Path, ext: &[&str], out: &mut Vec<String>) {
@@ -162,7 +169,7 @@ pub fn list(dir: &Path, ext: &[&str]) -> Vec<String> {
                 walk(base, &p, ext, out);
             } else if p.extension().map(|x| ext.iter().any(|e| x.eq_ignore_ascii_case(e))).unwrap_or(false) {
                 if let Ok(rel) = p.strip_prefix(base) {
-                    out.push(rel.to_string_lossy().to_string());
+                    out.push(rel_name(rel));
                 }
             }
         }
