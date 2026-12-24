@@ -213,6 +213,7 @@ jobs:
           $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
           [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
           $img.Save("$PWD\window.png")
+          pip install --quiet pillow
           python -c "from PIL import Image; im = Image.open('window.png').convert('RGB'); print('screen', im.size, 'colours', len(set(im.getdata())))"
           $p.CloseMainWindow() | Out-Null
           if (-not $p.WaitForExit(15000)) { $p.Kill(); throw "it didn't close" }
