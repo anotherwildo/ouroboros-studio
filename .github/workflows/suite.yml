@@ -15,7 +15,6 @@ on:
         default: builds
   push:
     tags: ["suite-v*"]
-    branches: [suite-installer]     # only while this is being tested
 
 permissions:
   contents: write

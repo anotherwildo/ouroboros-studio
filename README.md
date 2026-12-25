@@ -288,8 +288,9 @@ CLAP and VST3 plugins):
   isn't on Windows yet.
 
 **The whole suite in one go** (Ouroboros, Synth, BeatPad, Pedalboard, Vocal Booth, Sampler,
-MIDI Bridge, TAE Control and Controllers, with their plugins): on Windows and macOS, use the
-**Ouroboros suite** installer from the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases).
+MIDI Bridge, TAE Control and Controllers, with their plugins): for Windows and macOS there's an
+**Ouroboros suite** installer, which will be on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases)
+once every app has a release for them.
 Leave out any you don't want; each app is updated and uninstalled on its own. On Linux,
 install the `ouroboros-suite` package.
 
