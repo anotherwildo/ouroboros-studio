@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 ouroboros-pedals = { path = "../pedals" }
+ouroboros-asio = { path = "../asio", features = ["menu"] }
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false, features = ["vst3", "standalone"] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 parking_lot = "0.12"

@@ -9,6 +9,9 @@
 //! follows the ASIO SDK 2.3.4, used under the GPLv3; no SDK is needed to build this.
 //! On other systems there are no drivers.
 
+pub mod app;
+#[cfg(feature = "menu")]
+pub mod menu;
 mod sample;
 #[cfg(windows)]
 mod win;
@@ -46,6 +49,19 @@ pub fn drivers() -> Vec<String> {
     #[cfg(not(windows))]
     {
         vec![]
+    }
+}
+
+/// The open driver's settings changed (its block size or sample rate, say), so it has
+/// to be opened again.
+pub fn needs_restart() -> bool {
+    #[cfg(windows)]
+    {
+        win::needs_restart()
+    }
+    #[cfg(not(windows))]
+    {
+        false
     }
 }
 
@@ -89,17 +105,9 @@ impl Driver {
         self.thread.settings();
     }
 
-    /// The driver's settings changed (its block size or sample rate, say), so it has
-    /// to be opened again.
+    /// See [`needs_restart`].
     pub fn needs_restart(&self) -> bool {
-        #[cfg(windows)]
-        {
-            win::needs_restart()
-        }
-        #[cfg(not(windows))]
-        {
-            false
-        }
+        needs_restart()
     }
 }
 

@@ -11,6 +11,10 @@ use ouroboros_pedalboard::Pedalboard;
 
 fn main() {
     app::log_to_file("ouroboros-pedalboard");
+    if cfg!(windows) {
+        // the ASIO driver chosen in the Audio menu
+        ouroboros_asio::app::enable(ouroboros_pedals::platform::data_home().join("ouroboros-pedalboard").join("audio.txt"));
+    }
     let native = option_env!("NATIVE_AUDIO").is_some();
     nih_export_standalone_with_args::<Pedalboard, _>(app::args(std::env::args().collect(), true, true, native));
 }

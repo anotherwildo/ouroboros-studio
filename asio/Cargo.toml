@@ -5,5 +5,12 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 description = "A small ASIO host: an audio interface's own low-delay Windows driver, input and output in one callback"
 
+[features]
+# the apps' Audio menu, for their egui windows
+menu = ["dep:egui"]
+
+[dependencies]
+egui = { version = "0.31", default-features = false, optional = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_Security"] }

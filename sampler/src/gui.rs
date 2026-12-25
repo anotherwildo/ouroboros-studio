@@ -89,6 +89,7 @@ pub fn create(params: Arc<SamplerPluginParams>, hand: Arc<Handoff>) -> Option<Bo
                     if ui.button("Rescan").on_hover_text("Look for new sounds in the library").clicked() {
                         st.sounds = library_sounds();
                     }
+                    ouroboros_asio::menu::audio(ui);
                 });
                 if !st.presets.is_empty() {
                     let cur = *params.preset.read();

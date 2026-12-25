@@ -332,6 +332,8 @@ and Intel, and comes with the releases from the next one on.
   delay for playing live. Pick it as the **Driver** in **Audio**, then the smallest block size
   that doesn't crackle. Its own settings open from there too. Other programs may not be able
   to use the interface meanwhile. If it isn't connected, Windows' own audio takes over.
+  The Pedalboard, Vocal Booth and Sampler apps have the same choice in their **Audio** menu,
+  which shows once an ASIO driver is installed.
 - **MIDI controllers** are found by themselves, plugged in before or after you open the
   studio. Windows lets one program at a time use a controller, so close the looper (or
   whatever else has it) first.

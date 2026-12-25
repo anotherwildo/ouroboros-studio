@@ -3097,6 +3097,7 @@ dependencies = [
 name = "ouroboros-asio"
 version = "0.1.0"
 dependencies = [
+ "egui",
  "windows-sys 0.61.2",
 ]
 
@@ -3127,6 +3128,7 @@ version = "0.3.0"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
+ "ouroboros-asio",
  "ouroboros-pedals",
  "parking_lot 0.12.5",
  "serde",
@@ -3154,6 +3156,7 @@ version = "0.1.0"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
+ "ouroboros-asio",
  "ouroboros-pedals",
  "parking_lot 0.12.5",
 ]
@@ -3189,6 +3192,7 @@ version = "0.1.0"
 dependencies = [
  "nih_plug",
  "nih_plug_egui",
+ "ouroboros-asio",
  "ouroboros-pedals",
  "parking_lot 0.12.5",
 ]
