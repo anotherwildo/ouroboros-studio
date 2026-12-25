@@ -1,0 +1,42 @@
+# Temporary, not to be merged: the studio with a virtual sound card (VB-CABLE) on
+# GitHub's Windows machine, which has none. Asked for by William.
+name: Virtual card test
+on:
+  push:
+    branches: [asio]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      LIBOPUS_STATIC: "1"
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - run: cargo build --release --locked -p ouroboros-studio --no-default-features --features tae,jam
+      - name: Connect the card while the studio is open
+        shell: pwsh
+        run: |
+          pip install --quiet websockets
+          $s = Start-Process target\release\ouroboros-studio.exe -ArgumentList "--no-open" -PassThru -RedirectStandardError studio.log
+          python packaging/check-studio.py 7878
+          if ($LASTEXITCODE) { throw "it doesn't work without a card" }
+          git clone -q https://github.com/LABSN/sound-ci-helpers $env:RUNNER_TEMP\card
+          git -C $env:RUNNER_TEMP\card checkout -q 19599c3a177e6420c061a473b5aa63d1bc73c925
+          if ($LASTEXITCODE) { throw "the pinned version is gone" }
+          powershell -File $env:RUNNER_TEMP\card\windows\setup_sound.ps1
+          Get-CimInstance Win32_SoundDevice | Select-Object Name, Status | Out-String
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep 1
+            $a = (Invoke-RestMethod http://localhost:7878/api/state).audio
+            if ($a.using_output) { break }
+          }
+          "after $i s: out '$($a.using_output)', in '$($a.using_input)', problem '$($a.problem)'"
+          python packaging/check-studio.py 7878
+          $ok = $LASTEXITCODE
+          "log:"; Get-Content studio.log
+          if ($ok -or -not $a.using_output -or $s.HasExited) { throw "the studio didn't take the sound card" }
+          "the studio took the sound card"
