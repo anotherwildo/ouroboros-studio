@@ -67,6 +67,8 @@ struct App {
     settings: bool,
     running: Option<(Info, Running)>,
     takes: usize,
+    /// which of the interface's inputs the app's own are: the first, and how many
+    own: (usize, usize),
     problem: String,
 }
 
@@ -142,6 +144,32 @@ pub fn take_setup(inputs: usize, outputs: usize) -> Setup {
     take_choice().setup(inputs, outputs)
 }
 
+/// `take_choice`, for an app on the interface `info` that takes up to `inputs` of its own and, if
+/// `all` isn't 0, the interface's first `all` inputs too, just as they are. Gives what to start
+/// the driver with, and where the app's own inputs are in what that delivers: the first, and
+/// how many.
+pub fn take_setup_all(info: &Info, inputs: usize, all: usize, outputs: usize) -> (Setup, (usize, usize)) {
+    let mut s = take_setup(inputs, outputs);
+    if s.first_input + s.inputs > info.inputs {
+        (s.first_input, s.inputs) = (0, s.inputs.min(info.inputs));
+    }
+    let own = (s.first_input, s.inputs);
+    with(|a| a.own = own);
+    if all == 0 {
+        return (s, (0, own.1));
+    }
+    (Setup { first_input: 0, inputs: all.min(info.inputs).max(own.0 + own.1), ..s }, own)
+}
+
+/// The names of the running interface's inputs, and which of them the app's own are: the first,
+/// and how many. None when it isn't on an ASIO driver.
+pub fn inputs() -> Option<(Vec<String>, (usize, usize))> {
+    with(|a| {
+        let (info, _) = a.running.as_ref()?;
+        Some(((0..info.inputs).map(|i| info.input_names.get(i).cloned().unwrap_or_default()).collect(), a.own))
+    })
+}
+
 /// Another driver was chosen: stop, and start again with `take_choice`.
 pub fn changed() -> bool {
     with(|a| a.changed)
@@ -175,6 +203,18 @@ mod tests {
         assert_eq!(c.setup(2, 2), Setup { block: 64, first_input: 3, inputs: 1, first_output: 2, outputs: 2 });
         // files from before there were inputs to choose
         assert_eq!(Choice::parse("X\n128\n"), Choice { driver: "X".into(), block: 128, ..Default::default() });
+        choose(c.clone());
+        // input 4 alone; an app that takes them all gets the first 16 as well
+        let big = Info { inputs: 20, ..Default::default() };
+        assert_eq!(take_setup_all(&big, 2, 0, 2), (c.setup(2, 2), (0, 1)));
+        assert_eq!(take_setup_all(&big, 2, 16, 2), (Setup { first_input: 0, inputs: 16, ..c.setup(2, 2) }, (3, 1)));
+        assert_eq!(take_setup_all(&big, 2, 2, 2).0.inputs, 4);
+        // a smaller interface than last time
+        assert_eq!(take_setup_all(&Info { inputs: 2, ..big.clone() }, 2, 16, 2), (Setup { first_input: 0, inputs: 2, ..c.setup(2, 2) }, (0, 1)));
+        assert!(inputs().is_none());
+        take_setup_all(&big, 2, 16, 2);
+        report(Some((big, Running::default())), String::new());
+        assert_eq!(inputs(), Some((vec![String::new(); 20], (3, 1))));
         choose(c.clone());
         assert!(changed());
         assert_eq!(take_choice(), c);
