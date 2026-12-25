@@ -96,6 +96,10 @@ impl Router {
         }
     }
 
+    pub fn is_open(&self, n: usize) -> bool {
+        matches!(self.outs.get(n), Some(Some(_)))
+    }
+
     /// Native backend: send to an output device.
     pub fn send_out(&mut self, n: usize, msg: &[u8]) {
         if let Some(Some((_, c))) = self.outs.get_mut(n) {

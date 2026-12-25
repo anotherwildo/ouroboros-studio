@@ -181,6 +181,8 @@ pub struct Studio {
     autosave: bool,
     /// The interface's inputs and outputs (from the backend).
     pub io: (usize, usize),
+    /// The native backend's devices, for the page's Audio panel.
+    pub audio: Option<crate::native::Control>,
     #[cfg(feature = "jam")]
     jam: Option<ouroboros_jam::client::Client>,
     /// The waveform editor's clipboard (shared by every loop in every room).
@@ -241,6 +243,7 @@ impl Studio {
             message: None,
             autosave,
             io: (board::HW_INPUTS, board::OUTPUTS),
+            audio: None,
             #[cfg(feature = "jam")]
             jam: None,
             clip: None,
@@ -642,6 +645,48 @@ impl Studio {
             }
         }
         self.version += 1;
+    }
+
+    /// Native backend: open the MIDI outputs you chose when they're plugged in,
+    /// and let go of the ones that aren't any more.
+    pub fn check_midi_outs(&mut self) {
+        if self.s.midi_outs.iter().all(|n| n.is_empty()) {
+            return;
+        }
+        let there = crate::midi::output_devices();
+        let mut r = self.router.lock();
+        for (n, name) in self.s.midi_outs.iter().enumerate().filter(|(_, x)| !x.is_empty()) {
+            let (here, open) = (there.contains(name), r.is_open(n));
+            if here && !open {
+                let _ = crate::midi::open_output(&mut r, n, name);
+            } else if open && !here {
+                let _ = crate::midi::open_output(&mut r, n, "");
+            }
+        }
+    }
+
+    /// Every loop is on the disk.
+    pub fn loops_saved(&self) -> bool {
+        self.loops.values().all(|l| l.all_saved())
+    }
+
+    /// Let go of the MIDI ports, the TAE and the jam, so another studio can have
+    /// them (the native backend builds a new one when the audio device changes).
+    pub fn close(&mut self) {
+        {
+            let mut r = self.router.lock();
+            for n in 0..crate::midi::OUTS {
+                let _ = crate::midi::open_output(&mut r, n, "");
+            }
+        }
+        #[cfg(feature = "tae")]
+        {
+            self.tae = None;
+        }
+        #[cfg(feature = "jam")]
+        {
+            self.jam = None;
+        }
     }
 
     pub fn add_room(&mut self, name: &str, input: InputSel) -> u32 {
@@ -1321,6 +1366,23 @@ impl Studio {
                 self.router.lock().set_routes(&self.s.midi_routes);
                 self.changed();
             }
+            // the native backend's Audio panel
+            "audio_refresh" => {
+                if let Some(c) = &self.audio {
+                    c.send(crate::native::Req::Refresh);
+                }
+            }
+            "audio_device" => {
+                let c = self.audio.as_ref().ok_or("The audio devices are chosen outside the studio here")?;
+                let mut choice = c.view.lock().choice.clone();
+                if let Some(x) = s("input") {
+                    choice.input = x;
+                }
+                if let Some(x) = s("output") {
+                    choice.output = x;
+                }
+                c.send(crate::native::Req::Use(choice));
+            }
             "midi_out_device" => {
                 let n = u("n").unwrap_or(0) as usize;
                 let name = s("name").unwrap_or_default();
@@ -1641,6 +1703,7 @@ impl Studio {
                 "devices": if self.backend == "native" { crate::midi::output_devices() } else { vec![] },
             },
             "message": self.message,
+            "audio": self.audio.as_ref().map(|c| c.view.lock().clone()),
             "tae": self.tae_json(),
             "io": {"inputs": self.io.0, "outputs": self.io.1, "jam_slots": board::JAM_SLOTS},
             "room_kinds": ROOM_KINDS.iter().map(|(k, l)| json!({"kind": k, "label": l})).collect::<Vec<_>>(),

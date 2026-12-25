@@ -253,6 +253,8 @@ pub struct LoopRemote {
     loaded: [Option<std::sync::Arc<Vec<f32>>>; N_TRACKS],
     /// The tracks' level and pan, kept for edits (an edit reinstalls the track).
     settings: [TrackSettings; N_TRACKS],
+    /// loops being written to the disk right now
+    writing: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// A track being copied out to be saved.
@@ -291,7 +293,7 @@ pub fn with_dir(sr: f32, max_block: usize, cfg: &LoopCfg, dir: Option<PathBuf>) 
     let stage = Box::new(LoopStage { looper, rx: crx, tx: stx, back: btx, copied: cptx, map: Box::new(cfg.cc_map()), pressed: None, since: 0.0, dubs: [0; N_TRACKS], was_dubbing: [false; N_TRACKS] });
     let mut remote = LoopRemote {
         tx: ctx, rx: srx, back: brx, copied: cprx, snap: LoopSnap { beats_per_measure: 4, ..Default::default() },
-        dir, sr, saved: None, job: None, audio: Default::default(), loaded: Default::default(),
+        dir, sr, writing: Default::default(), saved: None, job: None, audio: Default::default(), loaded: Default::default(),
         settings: std::array::from_fn(|t| TrackSettings { level: cfg.levels[t], pan: cfg.pans[t], ..TrackSettings::default() }),
     };
     remote.load(cfg);
@@ -357,7 +359,7 @@ impl LoopRemote {
 
     /// True while every change has been written (or nothing needs saving).
     pub fn all_saved(&self) -> bool {
-        self.dir.is_none() || (self.job.is_none() && self.saved == Some(self.snap.version))
+        self.dir.is_none() || (self.job.is_none() && self.saved == Some(self.snap.version) && self.writing.load(std::sync::atomic::Ordering::SeqCst) == 0)
     }
 
     fn save_step(&mut self) {
@@ -410,10 +412,13 @@ impl LoopRemote {
             // write it off the control thread: it can take a moment for long loops
             if let Some(dir) = dir {
                 let len_beats = job.len_beats;
+                let writing = self.writing.clone();
+                writing.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 std::thread::spawn(move || {
                     if let Err(e) = write_track(&dir, t, sr, &audio, len_beats) {
                         eprintln!("Couldn't save loop track {}: {e}", t + 1);
                     }
+                    writing.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                 });
             }
             self.mark_saved(t, version);

@@ -30,12 +30,18 @@ futures-util = "0.3"
 parking_lot = "0.12"
 jack = { version = "0.13", optional = true }
 ouroboros-jam = { git = "https://github.com/anotherwildo/ouroboros", branch = "main", optional = true }
-# CoreAudio/CoreMIDI on macOS (and ALSA on Linux with --backend native)
+# WASAPI and Windows' MIDI, CoreAudio and CoreMIDI (and ALSA on Linux with --backend native)
 cpal = "0.15"
 midir = "0.9"
 # MIDI Bridge's routing and message processing, for the MIDI page
 midi-bridge-core = { git = "https://github.com/anotherwildo/midi-bridge", branch = "main" }
 tae-core = { git = "https://github.com/anotherwildo/tae-control", optional = true }  # with ALSA: the TAE pedal's MIDI link
+
+# The app on Windows and macOS: an icon by the clock or in the menu bar
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.29", default-features = false }
+tao = { version = "0.38", default-features = false }
+png = "0.17"
 
 # nih_plug_egui with Ouroboros's one change (no sRGB framebuffer request), so
 # the plugin's window opens on the same machines Ouroboros's does

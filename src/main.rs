@@ -2,9 +2,18 @@
 //!
 //!   ouroboros-studio                 run on PipeWire/JACK, UI on port 7878
 //!   ouroboros-studio --demo          no audio device; a built-in player strums into the rooms
-//!   ouroboros-studio --backend native   CoreAudio/CoreMIDI (the default on macOS), or ALSA on Linux
+//!   ouroboros-studio --backend native   WASAPI, CoreAudio or ALSA (the default on Windows and macOS)
 //!   ouroboros-studio --open          also open the studio in the browser (what the menu entry does)
+//!
+//! On Windows and macOS it's an app: an icon by the clock or in the menu bar, and the studio
+//! opens in the browser. --no-tray runs it like on Linux.
 //!   ouroboros-studio render BOARD IN.wav OUT.wav   run a saved board preset over a file
+
+// no console window behind the app on Windows
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(any(windows, target_os = "macos"))]
+mod desktop;
 
 use ouroboros_studio::backend;
 use ouroboros_studio::board::Engine;
@@ -30,9 +39,30 @@ fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1).cloned())
 }
 
-#[tokio::main]
-async fn main() {
+const HELP: &str = "Ouroboros Studio: a looper-first studio you play from the browser
+
+  --port 7878        where the page is
+  --bind 0.0.0.0     which network addresses can open it (127.0.0.1: only this computer)
+  --home DIR         where the library, presets and session are
+  --open             open the page in the browser
+  --backend native   this system's own audio (on Linux, ALSA instead of PipeWire/JACK)
+  --no-autoconnect   leave the JACK connections alone
+  --no-tray          no icon by the clock or in the menu bar (Windows and macOS)
+  --demo             no audio device: a built-in player strums into the rooms
+  render BOARD IN.wav OUT.wav   run a saved board preset over a file";
+
+fn main() {
+    #[cfg(windows)]
+    desktop::use_console();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{HELP}");
+        return;
+    }
+    if args.iter().any(|a| a == "--version") {
+        println!("Ouroboros Studio {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if args.get(1).map(|s| s.as_str()) == Some("render") {
         if let Err(e) = render(&args) {
             eprintln!("{e}");
@@ -41,6 +71,10 @@ async fn main() {
         return;
     }
     let home = home(&args);
+    #[cfg(any(windows, target_os = "macos"))]
+    if !args.iter().any(|a| a == "--no-tray") {
+        desktop::run(&args, home);
+    }
     let port: u16 = arg(&args, "--port").and_then(|p| p.parse().ok()).unwrap_or(7878);
     let bind = arg(&args, "--bind").unwrap_or_else(|| "0.0.0.0".into());
     let demo = args.iter().any(|a| a == "--demo");
@@ -50,30 +84,10 @@ async fn main() {
 
     #[cfg(feature = "jack")]
     let _running;
-    let _native;
-    let studio = if demo {
-        let sr = 48000.0;
-        let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
-        let mut st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
-        st.set_backend("demo");
-        backend::start_demo(engine, sr);
-        st
+    let shared = if demo {
+        demo_studio(home)
     } else if native {
-        let sr = backend::native::sample_rate().unwrap_or_else(|e| {
-            eprintln!("{e}\nStart with --demo to try the studio without audio.");
-            std::process::exit(2);
-        });
-        let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
-        let mut st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
-        st.set_backend("native");
-        let r = backend::native::start(engine, st.router.clone()).unwrap_or_else(|e| {
-            eprintln!("Couldn't start the audio: {e}");
-            std::process::exit(2);
-        });
-        eprintln!("{}", r.info);
-        st.io = r.io;
-        _native = r;
-        st
+        ouroboros_studio::native::launch(home)
     } else {
         #[cfg(feature = "jack")]
         {
@@ -95,7 +109,7 @@ async fn main() {
             });
             eprintln!("Audio: {sr} Hz, {block} frames, {} inputs, {} outputs", _running.io.0, _running.io.1);
             st.io = _running.io;
-            st
+            Arc::new(Mutex::new(st))
         }
         #[cfg(not(feature = "jack"))]
         {
@@ -107,8 +121,8 @@ async fn main() {
     if args.iter().any(|a| a == "--open") {
         open_browser(port);
     }
-    let shared = Arc::new(Mutex::new(studio));
-    if let Err(e) = web::serve(shared, port, &bind).await {
+    let rt = tokio::runtime::Runtime::new().expect("the web server's runtime");
+    if let Err(e) = rt.block_on(web::serve(shared, port, &bind)) {
         eprintln!("Couldn't start the web UI on port {port}: {e}");
         if args.iter().any(|a| a == "--open") {
             // Most likely the studio is already running: let the browser open it
@@ -118,18 +132,43 @@ async fn main() {
     }
 }
 
+/// The studio with nobody but the built-in player.
+fn demo_studio(home: PathBuf) -> web::Shared {
+    let sr = 48000.0;
+    let (engine, remote) = Engine::new(sr, backend::MAX_BLOCK);
+    let mut st = Studio::new(sr, backend::MAX_BLOCK, home, remote, true);
+    st.set_backend("demo");
+    backend::start_demo(engine, sr);
+    Arc::new(Mutex::new(st))
+}
+
 /// Opens the web UI in the default browser once the server is up. If the
 /// studio is already running, its port is taken and this one exits, but the
 /// browser still opens the running studio.
 fn open_browser(port: u16) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
-        let url = format!("http://localhost:{port}");
-        let cmd = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        if let Err(e) = std::process::Command::new(cmd).arg(&url).spawn() {
-            eprintln!("Open {url} in your browser ({cmd}: {e})");
-        }
+        browse(&format!("http://localhost:{port}"));
     });
+}
+
+fn browse(url: &str) {
+    let mut c = if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    } else {
+        let mut c = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+        c.arg(url);
+        c
+    };
+    match c.spawn() {
+        // reap it when it's done
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => eprintln!("Open {url} in your browser ({e})"),
+    }
 }
 
 /// render BOARD IN.wav OUT.wav [--home DIR]
