@@ -287,6 +287,12 @@ CLAP and VST3 plugins):
   signed, Windows warns you: click **More info**, then **Run anyway**. The studio itself
   isn't on Windows yet.
 
+**The whole suite in one go** (Ouroboros, Synth, BeatPad, Pedalboard, Vocal Booth, Sampler,
+MIDI Bridge, TAE Control and Controllers, with their plugins): on Windows and macOS, use the
+**Ouroboros suite** installer from the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases).
+Leave out any you don't want; each app is updated and uninstalled on its own. On Linux,
+install the `ouroboros-suite` package.
+
 The Pedalboard and Vocal Booth apps play your default audio input through your default
 output as soon as they open, so use headphones with a microphone. On Windows, sound that
 goes through the app has some extra delay; for the least, use the plugin in a DAW with
