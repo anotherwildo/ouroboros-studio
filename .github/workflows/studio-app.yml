@@ -5,7 +5,6 @@ name: Studio app
 on:
   push:
     tags: ["v*"]
-    branches: [asio]     # only while this is being tested
   workflow_dispatch:
 
 permissions:
