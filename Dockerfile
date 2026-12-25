@@ -10,6 +10,7 @@ COPY Cargo.toml Cargo.lock README.md ./
 COPY src src
 COPY web web
 COPY pedals pedals
+COPY asio asio
 # The rest of the workspace (the plugin isn't built here, but Cargo reads it)
 COPY plugin plugin
 COPY vocalbooth vocalbooth

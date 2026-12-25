@@ -24,6 +24,15 @@ jobs:
       RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          # Steinberg's SDK, only for its sample driver to test with
+          repository: audiosdk/asio
+          ref: 496a0765b8bb9c26f764f22f9a9712a937177db2
+          path: sdk
+      - name: Build and register Steinberg's sample driver
+        shell: cmd
+        run: packaging\windows\asio-sample.cmd
       - run: rustup update stable
       - run: cargo test --release -p ouroboros-studio ${{ env.FEATURES }}
       - run: cargo build --release --locked -p ouroboros-studio ${{ env.FEATURES }}
@@ -54,6 +63,12 @@ jobs:
           $s = Start-Process $app -ArgumentList "--no-open" -PassThru -RedirectStandardError studio.log
           python packaging/check-studio.py 7878
           $ok = $LASTEXITCODE
+          if (-not $ok) {
+            # on, off, a missing one; then on again with the studio playing and looping through it
+            python packaging/check-asio.py 7878; $ok = $LASTEXITCODE
+            if (-not $ok) { python packaging/check-asio.py 7878 stay; $ok = $LASTEXITCODE }
+            if (-not $ok) { python packaging/check-studio.py 7878; $ok = $LASTEXITCODE }
+          }
           "log:"; Get-Content studio.log
           if ($ok) { throw "the studio isn't right" }
           if (-not (Select-String -Path studio.log -Pattern "The icon is there" -Quiet)) { throw "no icon by the clock" }

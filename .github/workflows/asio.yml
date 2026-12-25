@@ -1,0 +1,26 @@
+# The ASIO library (asio/) against Steinberg's own sample driver, built from their SDK
+# (GPLv3). The driver makes test tones and needs no hardware.
+name: ASIO
+on:
+  push:
+    branches: ["**"]
+    paths: ["asio/**", ".github/workflows/asio.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: audiosdk/asio
+          ref: 496a0765b8bb9c26f764f22f9a9712a937177db2
+          path: sdk
+      - name: Build and register the sample driver
+        shell: cmd
+        run: packaging\windows\asio-sample.cmd
+      - run: cargo test -p ouroboros-asio
+      - run: cargo run -p ouroboros-asio --example check -- "ASIO Sample"
+        timeout-minutes: 10
