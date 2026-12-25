@@ -1,4 +1,8 @@
 [
+ {"key": "studio", "name": "Ouroboros Studio", "repo": "ouroboros-studio", "plugins": false,
+  "about": "A room for each instrument with pedals and loops, played from the browser",
+  "windows": ["Ouroboros-Studio-Windows", "Ouroboros-Studio-*-Windows-Setup.exe"],
+  "mac": ["Ouroboros-Studio-macOS", "Ouroboros-Studio-*-macOS.zip"]},
  {"key": "ouroboros", "name": "Ouroboros", "repo": "ouroboros", "plugins": true,
   "about": "Six-track live looper, with Jam for playing with friends online",
   "windows": ["Ouroboros-Windows", "Ouroboros-[0-9]*-Windows-Setup.exe"],

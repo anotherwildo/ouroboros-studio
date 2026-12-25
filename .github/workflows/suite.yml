@@ -15,6 +15,7 @@ on:
         default: builds
   push:
     tags: ["suite-v*"]
+    branches: [studio-desktop]     # only while this is being tested
 
 permissions:
   contents: write

@@ -287,7 +287,7 @@ CLAP and VST3 plugins):
   signed, Windows warns you: click **More info**, then **Run anyway**. The studio itself
   gets one with the next release ([more](#on-windows-and-macos)).
 
-**The whole suite in one go** (Ouroboros, Synth, BeatPad, Pedalboard, Vocal Booth, Sampler,
+**The whole suite in one go** (the Studio, Ouroboros, Synth, BeatPad, Pedalboard, Vocal Booth, Sampler,
 MIDI Bridge, TAE Control and Controllers, with their plugins): for Windows and macOS there's an
 **Ouroboros suite** installer, which will be on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases)
 once every app has a release for them.
