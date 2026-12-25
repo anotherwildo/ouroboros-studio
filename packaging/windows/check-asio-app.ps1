@@ -1,5 +1,5 @@
 # An app on Steinberg's sample ASIO driver (asio-sample.cmd): starts on it, changes to Windows
-# audio and back while it's open, and closes properly.
+# audio, back, and to one at another sample rate while it's open, and closes properly.
 #   check-asio-app.ps1 APP.exe FOLDER     (its folder in %APPDATA%)
 param($app, $folder)
 $dir = "$env:APPDATA\$folder"; $log = "$dir\log.txt"; $file = "$dir\audio.txt"
@@ -16,7 +16,7 @@ function Until($what, $n) {
   }
   Get-Content $log; throw "never saw '$what' ($n)"
 }
-$on = "ASIO Sample (ASIO"
+$on = "ASIO Sample (ASIO, 44100 Hz"
 Until $on 1; "started on ASIO"
 Start-Sleep 3
 Set-Content $file "`n0"; Start-Sleep 3
@@ -25,6 +25,9 @@ Set-Content $file "ASIO Sample`n0"
 Until $on 2; "and again, while it's open"
 Set-Content $file "ASIO Sample`n256"
 Until $on 3; "and with a block size"
+Start-Sleep 2
+Set-Content $file "ASIO Sample 48`n0"
+Until "ASIO Sample 48 (ASIO, 48000 Hz" 1; "and another driver at another sample rate"
 Start-Sleep 5; $p.Refresh()
 "window: '$($p.MainWindowTitle)', $([int]$p.TotalProcessorTime.TotalSeconds) s of processor time"
 if ($p.HasExited) { throw "it closed by itself" }
