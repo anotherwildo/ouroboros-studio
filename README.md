@@ -333,7 +333,9 @@ and Intel, and comes with the releases from the next one on.
   that doesn't crackle. Its own settings open from there too. Other programs may not be able
   to use the interface meanwhile. If it isn't connected, Windows' own audio takes over.
   The Pedalboard, Vocal Booth and Sampler apps have the same choice in their **Audio** menu,
-  which shows once an ASIO driver is installed.
+  which shows once an ASIO driver is installed. There you also pick which of the interface's
+  inputs (two, or one heard on both sides) and outputs the app uses; in the studio each room
+  has its own.
 - **MIDI controllers** are found by themselves, plugged in before or after you open the
   studio. Windows lets one program at a time use a controller, so close the looper (or
   whatever else has it) first.

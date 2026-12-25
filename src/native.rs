@@ -524,7 +524,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &mut Plan) -> Result<Ru
                 }
             });
         };
-        let r = d.start(plan.block, INPUTS, OUTPUTS, Box::new(process))?;
+        let r = d.start(ouroboros_asio::Setup { block: plan.block, inputs: INPUTS, outputs: OUTPUTS, ..Default::default() }, Box::new(process))?;
         let info = d.info.clone();
         return Ok(Running {
             asio_view: Some(AsioView { block: r.block, blocks: info.blocks, delay_ms: ((r.input_delay + r.output_delay) as f64 / info.sample_rate * 1000.0) as f32 }),

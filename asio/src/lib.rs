@@ -24,11 +24,36 @@ pub struct Info {
     pub name: String,
     pub inputs: usize,
     pub outputs: usize,
+    /// what the driver calls them ("Analogue 1")
+    pub input_names: Vec<String>,
+    pub output_names: Vec<String>,
     pub sample_rate: f64,
     /// the block sizes it takes, in frames
     pub blocks: Vec<usize>,
     /// the block size set in the driver's own settings
     pub block: usize,
+}
+
+/// What to start: which of the interface's inputs and outputs, counted from 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Setup {
+    /// 0 is the size set in the driver's own settings
+    pub block: usize,
+    pub first_input: usize,
+    pub inputs: usize,
+    pub first_output: usize,
+    pub outputs: usize,
+}
+
+impl Setup {
+    /// What the interface has of it. Ones it doesn't have become the first ones.
+    #[cfg(any(windows, test))]
+    fn fit(self, inputs: usize, outputs: usize) -> Self {
+        let fit = |first: usize, n: usize, has: usize| if first + n <= has { (first, n) } else { (0, n.min(has)) };
+        let (first_input, i) = fit(self.first_input, self.inputs, inputs);
+        let (first_output, o) = fit(self.first_output, self.outputs, outputs);
+        Self { block: self.block, first_input, inputs: i, first_output, outputs: o }
+    }
 }
 
 /// How it's running.
@@ -85,16 +110,15 @@ impl Driver {
         }
     }
 
-    /// Start the audio, with up to this many inputs and outputs. `block` 0 is the
-    /// size set in the driver's own settings.
-    pub fn start(&mut self, block: usize, inputs: usize, outputs: usize, process: Process) -> Result<Running, String> {
+    /// Start the audio.
+    pub fn start(&mut self, setup: Setup, process: Process) -> Result<Running, String> {
         #[cfg(windows)]
         {
-            self.thread.start(block, inputs.min(self.info.inputs), outputs.min(self.info.outputs), process)
+            self.thread.start(setup.fit(self.info.inputs, self.info.outputs), process)
         }
         #[cfg(not(windows))]
         {
-            let _ = (block, inputs, outputs, process);
+            let _ = (setup, process);
             Err("ASIO is only on Windows".into())
         }
     }
@@ -137,5 +161,16 @@ mod tests {
         assert_eq!(blocks(256, 256, 256, 0), [256]);
         assert_eq!(blocks(32, 256, 96, 32), [32, 64, 96, 128, 256]);
         assert_eq!(blocks(48, 2048, 480, 48), [480]);
+    }
+
+    #[test]
+    fn inputs_the_interface_has() {
+        let s = |first_input, inputs, first_output| Setup { block: 0, first_input, inputs, first_output, outputs: 2 };
+        assert_eq!(s(2, 2, 2).fit(8, 4), s(2, 2, 2));
+        assert_eq!(s(7, 1, 0).fit(8, 2), s(7, 1, 0));
+        // a smaller interface than last time
+        assert_eq!(s(6, 2, 4).fit(2, 2), s(0, 2, 0));
+        assert_eq!(s(0, 2, 0).fit(1, 2), s(0, 1, 0));
+        assert_eq!(s(0, 16, 0).fit(4, 2), s(0, 4, 0));
     }
 }

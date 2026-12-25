@@ -1,7 +1,7 @@
 //! The Windows side: the registry, the driver's COM interface and its thread.
 
 use crate::sample::Format;
-use crate::{Info, Process, Running};
+use crate::{Info, Process, Running, Setup};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::mpsc;
@@ -217,7 +217,7 @@ static CALLBACKS: Callbacks = Callbacks { buffer_switch, rate_changed, message, 
 // ------------------------------------------------------------------- thread
 
 enum Ask {
-    Start { block: usize, inputs: usize, outputs: usize, process: Process, reply: mpsc::Sender<Result<Running, String>> },
+    Start { setup: Setup, process: Process, reply: mpsc::Sender<Result<Running, String>> },
     Settings,
     Close,
 }
@@ -265,9 +265,9 @@ impl Thread {
         Ok((Self { tx, done: std::sync::Mutex::new(done) }, info))
     }
 
-    pub fn start(&self, block: usize, inputs: usize, outputs: usize, process: Process) -> Result<Running, String> {
+    pub fn start(&self, setup: Setup, process: Process) -> Result<Running, String> {
         let (reply, answer) = mpsc::channel();
-        self.tx.send(Ask::Start { block, inputs, outputs, process, reply }).map_err(|_| "it has closed")?;
+        self.tx.send(Ask::Start { setup, process, reply }).map_err(|_| "it has closed")?;
         answer.recv_timeout(PATIENCE).map_err(|_| "it doesn't answer".to_string())?
     }
 
@@ -326,7 +326,20 @@ impl Loaded {
             OK => return Err("it gave no block size".into()),
             e => return Err(why(e)),
         }
-        let info = Info { name, inputs: i.max(0) as usize, outputs: o as usize, sample_rate: rate, blocks: crate::blocks(min, max, pref, step), block: pref as usize };
+        let names = |is_input: i32, n: i32| -> Vec<String> {
+            (0..n.min(64))
+                .map(|channel| {
+                    let mut i = ChannelInfo { channel, is_input, is_active: 0, group: 0, format: 0, name: [0; 32] };
+                    if (d.vt().channel_info)(d.it, &mut i) != OK {
+                        return String::new();
+                    }
+                    let end = i.name.iter().position(|c| *c == 0).unwrap_or(i.name.len());
+                    String::from_utf8_lossy(&i.name[..end]).trim().to_string()
+                })
+                .collect()
+        };
+        let (input_names, output_names) = (names(1, i), names(0, o));
+        let info = Info { name, input_names, output_names, inputs: i.max(0) as usize, outputs: o as usize, sample_rate: rate, blocks: crate::blocks(min, max, pref, step), block: pref as usize };
         RATE.store(rate.to_bits(), Relaxed);
         Ok((d, info))
     }
@@ -335,8 +348,8 @@ impl Loaded {
     unsafe fn serve(mut self, rx: mpsc::Receiver<Ask>) {
         loop {
             match rx.try_recv() {
-                Ok(Ask::Start { block, inputs, outputs, process, reply }) => {
-                    let _ = reply.send(self.start(block, inputs, outputs, process));
+                Ok(Ask::Start { setup, process, reply }) => {
+                    let _ = reply.send(self.start(setup, process));
                 }
                 Ok(Ask::Settings) => {
                     (self.vt().control_panel)(self.it);
@@ -354,11 +367,12 @@ impl Loaded {
         }
     }
 
-    unsafe fn start(&mut self, block: usize, inputs: usize, outputs: usize, process: Process) -> Result<Running, String> {
+    unsafe fn start(&mut self, setup: Setup, process: Process) -> Result<Running, String> {
         self.stop();
-        let mut b: Vec<BufferInfo> = (0..inputs)
+        let Setup { block, first_input, inputs, first_output, outputs } = setup;
+        let mut b: Vec<BufferInfo> = (first_input..first_input + inputs)
             .map(|c| (1, c))
-            .chain((0..outputs).map(|c| (0, c)))
+            .chain((first_output..first_output + outputs).map(|c| (0, c)))
             .map(|(is_input, c)| BufferInfo { is_input, channel: c as i32, halves: [std::ptr::null_mut(); 2] })
             .collect();
         let mut formats = vec![];
