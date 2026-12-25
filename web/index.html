@@ -363,6 +363,7 @@ header .small,.roombar .small{letter-spacing:.08em;text-transform:uppercase;font
   <button id="composeBtn" title="Compose: tracks, patterns and a piano roll">Compose</button>
   <button id="soundsBtn" title="Your sound library: instruments for the Sampler">Sounds</button>
   <button id="midiBtn" title="MIDI routes">MIDI</button>
+  <button id="audioBtn" title="The audio input and output" hidden>Audio</button>
   <span class="small">Tempo</span><input type="number" id="tempo" min="20" max="300" style="width:70px"><button id="tap">Tap</button>
   <span class="small">Master</span><select id="masterOut" title="The interface outputs the master mix goes to"></select><span class="meter"><i id="mL"></i></span><span class="meter"><i id="mR"></i></span>
   <span id="conn" class="small"></span>
@@ -449,6 +450,8 @@ function connect() {
       if (room === null || !S.rooms.find(r => r.id === room)) room = S.rooms[0] && S.rooms[0].id;
       if (dragKnob) pending = true; else render();
       csSync();
+      $("#audioBtn").hidden = !S.audio;
+      if (audioOpen && S.audio && $("#sheet").classList.contains("open")) openAudio();
       if (midiOpen && $("#sheet").classList.contains("open") && document.activeElement?.tagName !== "INPUT") openMidi();
     }
     if (m.error) toast(m.error);
@@ -1175,7 +1178,7 @@ function dockRender() {
 // --------------------------------------------------------------- sheets
 function sheet(...content) { const b = $("#sheetBox"); b.innerHTML = ""; b.append(...content); $("#sheet").classList.add("open"); }
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") $("#sheet").classList.remove("open"); });
-const closeSheet = () => { $("#sheet").classList.remove("open"); midiOpen = false; };
+const closeSheet = () => { $("#sheet").classList.remove("open"); midiOpen = false; audioOpen = false; };
 
 function openCatalog(roomId) {
   const q = el("input", {type: "text", placeholder: "Search pedals…", style: {width: "100%"}});
@@ -1267,6 +1270,26 @@ function openPedal(R, s) {
     el("h4", {}, ""),
     s.kind === "space" ? el("p", {class: "small"}, "Every room has an acoustic space after its pedals: switch it off with its footswitch.")
       : el("button", {style: {color: "var(--bad)"}, onclick: () => { send({type: "remove", room: R.id, id: s.id}); closeSheet(); }}, "Remove from board"));
+}
+
+// ------------------------------------------------------------------ Audio panel (Windows, macOS, ALSA)
+function openAudio() {
+  const A = S.audio, c = A.choice;
+  const pick = (what, list, extra) => el("select", {"aria-label": what, style: {width: "100%"}, onchange: e => { e.target.disabled = true; send({type: "audio_device", [what]: e.target.value}); }},
+    el("option", {value: "", selected: !c[what]}, "The computer's usual one"), extra,
+    // one you chose stays in the list while it's unplugged
+    (c[what] && c[what] !== "(none)" && !list.includes(c[what]) ? [c[what], ...list] : list).map(d => el("option", {value: d, selected: c[what] === d}, list.includes(d) ? d : d + " (not connected)")));
+  const row = (label, sel, using) => el("label", {class: "param", style: {display: "flex", flexDirection: "column", gap: "6px"}}, el("b", {}, label), sel,
+    el("span", {class: "small"}, using ? "In use: " + using : "None in use"));
+  sheet(el("div", {style: {display: "flex", flexDirection: "column", gap: "12px"}},
+    el("div", {style: {display: "flex", alignItems: "center", gap: "8px"}}, el("h3", {style: {margin: 0, flex: 1}}, "Audio"),
+      el("button", {title: "Look for devices again", onclick: () => send({type: "audio_refresh"})}, "Look again"), el("button", {onclick: closeSheet}, "Close")),
+    A.problem ? el("div", {class: "param", style: {borderColor: "#d9a441"}}, A.problem) : null,
+    row("Input (guitar, mic…)", pick("input", A.inputs, el("option", {value: "(none)", selected: c.input === "(none)"}, "No input")), A.using_input),
+    row("Output (speakers, headphones…)", pick("output", A.outputs), A.using_output),
+    el("p", {class: "small", style: {margin: 0}}, `Running at ${S.sr.toLocaleString()} Hz. For the least delay, use the same interface for both. Changing one stops the sound for a moment; your rooms and loops stay as they are.`),
+    el("div", {class: "param"}, el("b", {}, "MIDI controllers"), el("div", {class: "small"}, A.midi_inputs.length ? A.midi_inputs.join(", ") : "None connected. Plug one in and it's found by itself.")),
+  ));
 }
 
 // ------------------------------------------------------------------ MIDI page
@@ -1364,7 +1387,8 @@ function mc6Box() {
       el("b", {class: "small"}, "Akai MPD218"),
       el("p", {class: "small", style: {margin: "6px 0 0"}}, "No one-click layout yet: its knobs and pads work with the Learn buttons. Playing the Drums room from its pads is planned.")));
 }
-$("#midiBtn").onclick = () => { midiOpen = true; openMidi(); };
+$("#midiBtn").onclick = () => { audioOpen = false; midiOpen = true; openMidi(); };
+$("#audioBtn").onclick = () => { midiOpen = false; audioOpen = true; openAudio(); send({type: "audio_refresh"}); };
 $("#masterOut").onchange = e => send({type: "master_out", value: +e.target.value});
 
 // ---------------------------------------------------------------- jam
@@ -1396,8 +1420,8 @@ function openJam() {
 let jamStatusHook = null;
 $("#jamBtn").onclick = () => openJam();
 setInterval(() => { if (jamStatusHook && $("#sheet").classList.contains("open") && $("#jamStatus")) jamStatusHook(); }, 1000);
-let midiOpen = false;
-$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") midiOpen = false; });
+let midiOpen = false, audioOpen = false;
+$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") midiOpen = audioOpen = false; });
 
 // ---------------------------------------------------------------- tempo
 $("#tempo").onchange = e => send({type: "tempo", bpm: +e.target.value});

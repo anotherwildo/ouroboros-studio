@@ -248,7 +248,7 @@ to the studio itself (the expression pedal, footswitches and MIDI learn) or to
 MIDI out 1 and 2 (synths and hardware), each with MIDI Bridge's processing:
 channel filter and remap, transpose, velocity scale or fixed velocity, and which
 kinds of message pass. On JACK the outputs are the ports `midi_out_1` and
-`midi_out_2`; on the native backend (macOS) you pick the device for each.
+`midi_out_2`; on the native backend (Windows and macOS) you pick the device for each.
 
 ### MIDI clock and tap tempo
 
@@ -280,14 +280,14 @@ CLAP and VST3 plugins):
 - **Debian 13 and Ubuntu 26.04:** add [Wildo's apt repository](https://github.com/anotherwildo/Packages#install), then `sudo apt install ouroboros-studio`
 - **Arch:** the AUR package is on the way; until then, build it from source (below)
 - **macOS:** the pedalboard (app, CLAP and VST3, for Apple Silicon and Intel)
-  is on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases).
-  The studio itself builds from source on a Mac (below).
+  is on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases),
+  and the studio itself will be, from the next release ([more](#on-windows-and-macos)).
 - **Windows 10 or 11:** the Pedalboard, Vocal Booth and Sampler each have a setup
   program on the same page, with the app and the CLAP and VST3 plugins. Until they're
   signed, Windows warns you: click **More info**, then **Run anyway**. The studio itself
-  isn't on Windows yet.
+  gets one with the next release ([more](#on-windows-and-macos)).
 
-**The whole suite in one go** (Ouroboros, Synth, BeatPad, Pedalboard, Vocal Booth, Sampler,
+**The whole suite in one go** (the Studio, Ouroboros, Synth, BeatPad, Pedalboard, Vocal Booth, Sampler,
 MIDI Bridge, TAE Control and Controllers, with their plugins): for Windows and macOS there's an
 **Ouroboros suite** installer, which will be on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases)
 once every app has a release for them.
@@ -313,25 +313,39 @@ cargo build --release
 ```
 
 Options: `--open` (also open the browser), `--port 7878`, `--bind 0.0.0.0`, `--home DIR`, `--no-autoconnect`,
-`--backend native` (CoreAudio/ALSA; the default when built without JACK).
+`--backend native` (WASAPI, CoreAudio or ALSA; the default when built without JACK),
+`--no-tray` (no icon; Windows and macOS).
 Build needs `jack-audio-connection-kit-devel lilv-devel alsa-lib-devel` on Fedora
 (`libjack-jackd2-dev liblilv-dev libasound2-dev` on Debian).
 
-### On a Mac
+### On Windows and macOS
 
-The studio runs natively on macOS through CoreAudio and CoreMIDI (your default
-audio input and output, and every MIDI input). The TAE pedal reaches the unit
-over USB MIDI. JACK and LV2 are Linux-only, so build without them:
+The studio is an app there: open **Ouroboros Studio** and it opens in your browser, with an
+icon by the clock (Windows) or in the menu bar (macOS) to open it again or quit it. The app
+is made by the *Studio app* workflow, as a Windows installer and a Mac app for Apple Silicon
+and Intel, and comes with the releases from the next one on.
+
+- **Audio** in the top bar picks the input and the output. They can be two devices, even at
+  two sample rates; one interface for both has the least delay. If the one you chose isn't
+  connected the usual one is used, and it changes over when you plug yours in.
+- **MIDI controllers** are found by themselves, plugged in before or after you open the
+  studio. Windows lets one program at a time use a controller, so close the looper (or
+  whatever else has it) first.
+- Only that computer can open the studio, until you tick **Use it from my phone or tablet**
+  in the icon's menu, which then shows the address. Windows asks once whether to allow it;
+  anybody on the same network can open it, so leave it off on networks you don't trust.
+- It uses the system's own audio (WASAPI and CoreAudio). JACK and LV2 plugins are
+  Linux-only, and so are the outboard inserts: there the outboard pedal passes the sound
+  straight through. The TAE pedal reaches the unit over USB MIDI.
+
+To build it yourself (CMake is needed, for Opus):
 
 ```sh
-cargo build --release --no-default-features --features tae
-./target/release/ouroboros-studio        # then open http://localhost:7878
+cargo build --release --no-default-features --features tae,jam
+./target/release/ouroboros-studio
 ```
 
-On Linux, `--backend native` uses the same backend through ALSA instead of JACK.
-The outboard inserts need JACK's extra ports, so on the native backend the
-outboard pedal passes the sound straight through. Want just the pedalboard on a
-Mac? The plugin's macOS build has a standalone app.
+On Linux, `--backend native` uses the same code through ALSA instead of JACK.
 
 ### In a container
 

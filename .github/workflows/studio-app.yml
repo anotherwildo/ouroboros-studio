@@ -1,0 +1,158 @@
+# Ouroboros Studio as an app for Windows (an installer) and macOS (Apple Silicon and Intel in
+# one). Each is kept as a build artifact, and attached to the release when a v* tag is pushed.
+# On Linux it's the RPM (rpm.yml) or the container (image.yml).
+name: Studio app
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # build Opus from source and link it in, so nothing else needs to be installed
+  LIBOPUS_STATIC: "1"
+  # the Opus source bundled with audiopus_sys asks for an old CMake; CMake 4 needs this to accept it
+  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+  FEATURES: --no-default-features --features tae,jam
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: cargo test --release -p ouroboros-studio ${{ env.FEATURES }}
+      - run: cargo build --release --locked -p ouroboros-studio ${{ env.FEATURES }}
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          mkdir dist\windows -Force | Out-Null
+          Copy-Item target\release\ouroboros-studio.exe "dist\windows\Ouroboros Studio.exe"
+          choco install rcedit -y --no-progress | Out-Null
+          rcedit "dist\windows\Ouroboros Studio.exe" --set-icon packaging\windows\ouroboros-studio.ico --set-file-version $ver --set-product-version $ver `
+            --set-version-string ProductName "Ouroboros Studio" --set-version-string FileDescription "Ouroboros Studio" --set-version-string CompanyName "William Maitland"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q "/DVersion=$ver" packaging\windows\Studio.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "SETUP=dist/Ouroboros-Studio-$ver-Windows-Setup.exe" >> $env:GITHUB_ENV
+          Get-ChildItem dist, dist\windows
+      - name: Install, use and uninstall it
+        shell: pwsh
+        run: |
+          pip install --quiet websockets pillow
+          $quiet = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          $p = Start-Process $env:SETUP -ArgumentList $quiet -PassThru
+          if (-not $p.WaitForExit(180000) -or $p.ExitCode) { throw "installing failed: $($p.ExitCode)" }
+          $app = "$env:ProgramFiles\Ouroboros Studio\Ouroboros Studio.exe"
+          $s = Start-Process $app -ArgumentList "--no-open" -PassThru -RedirectStandardError studio.log
+          python packaging/check-studio.py 7878
+          $ok = $LASTEXITCODE
+          "log:"; Get-Content studio.log
+          if ($ok) { throw "the studio isn't right" }
+          if (-not (Select-String -Path studio.log -Pattern "The icon is there" -Quiet)) { throw "no icon by the clock" }
+          # opening it again hands over to the one that's running
+          $two = Start-Process $app -ArgumentList "--no-open" -PassThru
+          if (-not $two.WaitForExit(20000) -or $two.ExitCode) { throw "a second copy didn't step aside" }
+          "a second copy stepped aside"
+          # the installer won't replace it while it's open
+          $p = Start-Process $env:SETUP -ArgumentList $quiet -PassThru; $p.WaitForExit(60000) | Out-Null
+          if ($p.ExitCode -eq 0 -or $s.HasExited) { throw "it installed over the open studio" }
+          "Setup asks to quit it first"
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($img).CopyFromScreen(0, 0, 0, 0, $img.Size)
+          $img.Save("$PWD\screen.png")
+          Stop-Process $s; $s.WaitForExit()
+          $p = Start-Process "$env:ProgramFiles\Ouroboros Studio\unins000.exe" -ArgumentList $quiet -PassThru -Wait
+          Start-Sleep 5
+          if (Test-Path $app) { throw "it's still there" }
+          "uninstalled"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ouroboros-Studio-Windows
+          path: ${{ env.SETUP }}
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$SETUP" --clobber || gh release create "$GITHUB_REF_NAME" "$SETUP" --title "$GITHUB_REF_NAME"
+
+  macos:
+    runs-on: macos-15-intel
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust for both Mac processors
+        run: |
+          rustup update stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          command -v cmake || brew install cmake
+      - run: cargo test --release -p ouroboros-studio ${{ env.FEATURES }}
+      - name: Build (universal)
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --locked -p ouroboros-studio $FEATURES --target $t; done
+          ver=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          app="dist/Ouroboros Studio/Ouroboros Studio.app"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          lipo -create target/{aarch64,x86_64}-apple-darwin/release/ouroboros-studio -output "$app/Contents/MacOS/Ouroboros Studio"
+          lipo -info "$app/Contents/MacOS/Ouroboros Studio"
+          sed "s/@VERSION@/$ver/" packaging/macos/Studio-Info.plist > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          cp packaging/macos/ouroboros-studio.icns "$app/Contents/Resources/"
+          echo "VER=$ver" >> "$GITHUB_ENV"
+      - name: Package
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          packaging/macos/sign.sh "dist/Ouroboros Studio/Ouroboros Studio.app"
+          {
+            echo "Ouroboros Studio for macOS (Apple Silicon and Intel)"
+            echo
+            echo "Drag \"Ouroboros Studio.app\" to Applications and open it. It lives in the menu"
+            echo "bar, and the studio opens in your browser."
+            if [ -z "$APPLE_CERT_P12" ]; then
+              echo "It isn't notarized, so the first time, open it, then go to System"
+              echo "Settings > Privacy & Security and click Open Anyway."
+            fi
+            echo
+            echo "Your rooms, loops, captures, IRs and presets live in ~/Music/Ouroboros Studio."
+          } > "dist/Ouroboros Studio/README.txt"
+          zip="Ouroboros-Studio-$VER-macOS.zip"
+          (cd dist && ditto -c -k --keepParent "Ouroboros Studio" "$zip")
+          echo "ZIP=dist/$zip" >> "$GITHUB_ENV"
+      - name: Use it
+        run: |
+          pip3 install --quiet --break-system-packages websockets
+          app="dist/Ouroboros Studio/Ouroboros Studio.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/Ouroboros Studio" --no-open 2> studio.log & pid=$!
+          python3 packaging/check-studio.py 7878; ok=$?
+          echo "log:"; cat studio.log
+          grep -q "The icon is there" studio.log
+          "$app/Contents/MacOS/Ouroboros Studio" --no-open && echo "a second copy stepped aside"
+          kill $pid
+          exit $ok
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ouroboros-Studio-macOS
+          path: ${{ env.ZIP }}
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber || gh release create "$GITHUB_REF_NAME" "$ZIP" --title "$GITHUB_REF_NAME"

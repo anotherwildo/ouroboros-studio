@@ -22,7 +22,11 @@ pub type Shared = Arc<Mutex<Studio>>;
 
 const PAGE: &str = include_str!("../web/index.html");
 
-pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()> {
+/// What `/api/hello` answers, so a second copy can tell it's the studio on the port.
+pub const HELLO: &str = "ouroboros-studio";
+
+/// The page and its API. Call it once, inside the runtime that serves it.
+pub fn app(studio: Shared) -> Router {
     // one poller reads the audio thread's reports for everyone
     let poll = studio.clone();
     tokio::spawn(async move {
@@ -32,8 +36,9 @@ pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()>
             poll.lock().poll();
         }
     });
-    let app = Router::new()
+    Router::new()
         .route("/", get(|| async { Html(PAGE) }))
+        .route("/api/hello", get(|| async { HELLO }))
         .route("/api/state", get(state))
         .route("/api/action", post(action))
         .route("/api/upload", post(upload).layer(axum::extract::DefaultBodyLimit::max(256 << 20)))
@@ -46,7 +51,11 @@ pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()>
         .route("/ws", get(ws))
         .route("/api/tutor/status", get(tutor_status))
         .route("/api/tutor/chat", post(tutor_chat))
-        .with_state(studio);
+        .with_state(studio)
+}
+
+pub async fn serve(studio: Shared, port: u16, bind: &str) -> std::io::Result<()> {
+    let app = app(studio);
     let listener = tokio::net::TcpListener::bind((bind, port)).await?;
     eprintln!("Ouroboros Studio is at http://{}:{port}", if bind == "0.0.0.0" { "localhost" } else { bind });
     axum::serve(listener, app).await

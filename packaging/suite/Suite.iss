@@ -40,6 +40,7 @@ Name: "custom"; Description: "Choose the apps"; Flags: iscustom
 
 ; the order here is the order in the arrays below
 [Components]
+Name: "studio"; Description: "Ouroboros Studio: rooms with pedals and loops, in the browser"; Types: full custom
 Name: "ouroboros"; Description: "Ouroboros: six-track live looper"; Types: full custom
 Name: "synth"; Description: "Ouroboros Synth: modular synth"; Types: full custom
 Name: "beatpad"; Description: "Ouroboros BeatPad: drum machine for pad controllers"; Types: full custom
@@ -101,6 +102,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssInstall then
     exit;
+  InstallApp('studio', 'Ouroboros Studio', False);
   InstallApp('ouroboros', 'Ouroboros', True);
   InstallApp('synth', 'Ouroboros Synth', True);
   InstallApp('beatpad', 'Ouroboros BeatPad', True);
