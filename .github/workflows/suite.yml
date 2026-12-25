@@ -1,0 +1,171 @@
+# The Ouroboros suite for Windows and macOS: every app and plugin in one installer.
+#
+# By hand (Actions tab, Run workflow) it puts together each app's newest build, to try out.
+# A suite-v* tag (suite-v2027.01, say) makes the real one from each app's newest release and
+# publishes it. Release the apps first. On Linux the suite is the ouroboros-suite package.
+name: Suite
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "What to put in it"
+        type: choice
+        options: [builds, releases]
+        default: builds
+  push:
+    tags: ["suite-v*"]
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  SOURCE: ${{ startsWith(github.ref, 'refs/tags/') && 'releases' || inputs.source || 'builds' }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        shell: bash
+        run: if [[ "$GITHUB_REF_NAME" == suite-v* ]]; then echo "VER=${GITHUB_REF_NAME#suite-v}"; else date +VER=%Y.%m.%d-test; fi >> "$GITHUB_ENV"
+      - name: The apps' installers
+        run: python packaging/suite/fetch.py windows $env:SOURCE build/suite
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Q "/DVersion=$env:VER" packaging\suite\Suite.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "SETUP=dist/Ouroboros-Suite-$env:VER-Windows-Setup.exe" >> $env:GITHUB_ENV
+          Get-ChildItem dist
+      - name: Install some, then everything, then uninstall
+        shell: pwsh
+        run: |
+          $apps = Get-Content packaging\suite\apps.json -Raw | ConvertFrom-Json
+          $pf = $env:ProgramFiles; $cf = $env:CommonProgramFiles
+          function Setup($arguments) {
+            $p = Start-Process $env:SETUP -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=suite.log $arguments" -PassThru
+            if (-not $p.WaitForExit(900000)) { $p.Kill(); throw "the suite hung" }
+            Select-String -Path suite.log -Pattern "exit code" | ForEach-Object { $_.Line }
+            if ($p.ExitCode) { Get-Content suite.log -Tail 40; throw "the suite failed: $($p.ExitCode)" }
+          }
+          function Installed { $apps | Where-Object { Test-Path "$pf\$($_.name)\$($_.name).exe" } | ForEach-Object { $_.key } }
+          function Plugins { @(Get-ChildItem "$cf\CLAP" -Filter *.clap -ErrorAction SilentlyContinue).Count, @(Get-ChildItem "$cf\VST3" -Filter *.vst3 -ErrorAction SilentlyContinue).Count }
+          Setup '/TYPE=custom /COMPONENTS="synth,midibridge" /TASKS="vst3"'
+          "some: $(Installed) | CLAP, VST3: $(Plugins)"
+          if ("$(Installed)" -ne "synth midibridge" -or "$(Plugins)" -ne "0 1") { throw "that isn't what was asked for" }
+          Setup '/TYPE=full'
+          "everything: $(Installed) | CLAP, VST3: $(Plugins)"
+          $n = @($apps | Where-Object plugins).Count
+          if (@(Installed).Count -ne $apps.Count -or "$(Plugins)" -ne "$n $n") { throw "something is missing" }
+          foreach ($a in $apps | Where-Object { $_.key -in "beatpad", "midibridge", "taecontrol", "controllers" }) {
+            $p = Start-Process "$pf\$($a.name)\$($a.name).exe" -ArgumentList "--selftest $($a.key).txt" -PassThru
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$($a.name) hung" }
+            Get-Content "$($a.key).txt" -Tail 1
+            if ($p.ExitCode) { throw "$($a.name) doesn't work" }
+          }
+          # each app is in Settings > Apps by itself, and the suite isn't
+          $reg = Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object { $_.PSObject.Properties["DisplayName"] -and $_.DisplayName -like "Ouroboros*" }
+          $reg | ForEach-Object { "$($_.DisplayName), by $($_.Publisher)" }
+          if (@($reg).Count -ne $apps.Count) { throw "expected $($apps.Count) entries" }
+          foreach ($r in $reg) { Start-Process $r.UninstallString.Trim('"') -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES" -Wait }
+          Start-Sleep 8
+          "left: $(Installed) | CLAP, VST3: $(Plugins)"
+          if (Installed) { throw "not everything was uninstalled" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ouroboros-Suite-Windows
+          path: ${{ env.SETUP }}
+          compression-level: 0
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-latest, arch: Apple-Silicon }
+          - { runner: macos-15-intel, arch: Intel }
+    name: mac (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: if [[ "$GITHUB_REF_NAME" == suite-v* ]]; then echo "VER=${GITHUB_REF_NAME#suite-v}"; else date +VER=%Y.%m.%d-test; fi >> "$GITHUB_ENV"
+      - name: The apps' downloads
+        run: python3 packaging/suite/fetch.py ${{ matrix.arch }} "$SOURCE" build/suite
+      - name: Make the installer
+        env:
+          APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
+          APPLE_INSTALLER_PASSWORD: ${{ secrets.APPLE_INSTALLER_PASSWORD }}
+          APPLE_INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          packaging/suite/build-pkg.sh ${{ matrix.arch }} "$VER"
+          echo "PKG=dist/Ouroboros-Suite-$VER-macOS-${{ matrix.arch }}.pkg" >> "$GITHUB_ENV"
+      - name: Install some, then everything, and check it
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, plistlib, subprocess
+          pkg = os.environ["PKG"]
+          apps = json.load(open("packaging/suite/apps.json"))
+          run = lambda *c, **k: subprocess.run(c, capture_output=True, text=True, **k)
+          def choices(on):
+              ids = [a["key"] for a in apps] + [a["key"] + "-plugins" for a in apps if a["plugins"]]
+              plistlib.dump([{"choiceIdentifier": i, "choiceAttribute": "selected", "attributeSetting": int(i in on or on == "all")}
+                             for i in ids], open("choices.plist", "wb"))
+          def install():
+              p = run("sudo", "installer", "-pkg", pkg, "-target", "/", "-applyChoiceChangesXML", "choices.plist")
+              assert p.returncode == 0, p.stdout + p.stderr
+          here = lambda: [a["key"] for a in apps if os.path.isdir(f"/Applications/{a['name']}.app")]
+          plug = lambda: (len(glob.glob("/Library/Audio/Plug-Ins/CLAP/*.clap")), len(glob.glob("/Library/Audio/Plug-Ins/VST3/*.vst3")))
+          before = plug()
+          choices({"synth", "synth-plugins", "midibridge", "beatpad"}); install()
+          print("some:", here(), plug())
+          assert here() == ["synth", "beatpad", "midibridge"] and plug() == (before[0] + 1, before[1] + 1)
+          choices("all"); install()
+          n = sum(a["plugins"] for a in apps)
+          print("everything:", here(), plug())
+          assert len(here()) == len(apps) and plug() == (before[0] + n, before[1] + n)
+          for a in apps:
+              app = f"/Applications/{a['name']}.app"
+              s = run("codesign", "--verify", "--deep", "--strict", app)
+              assert s.returncode == 0, (app, s.stderr)
+              exe = f"{app}/Contents/MacOS/{a['name']}"
+              arg = "--selftest" if a["key"] in ("beatpad", "midibridge", "taecontrol", "controllers") else "--help"
+              r = run(exe, arg, timeout=180)
+              assert r.returncode == 0, (app, r.stdout[-600:], r.stderr[-600:])
+              print(a["name"], "runs:", (r.stdout.strip().splitlines() or ["?"])[-1][:90] if arg == "--selftest" else "starts")
+          for f in glob.glob("/Library/Audio/Plug-Ins/*/*.clap") + glob.glob("/Library/Audio/Plug-Ins/*/*.vst3"):
+              s = run("codesign", "--verify", "--deep", "--strict", f)
+              assert s.returncode == 0, (f, s.stderr)
+          print("signatures are intact")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ouroboros-Suite-macOS-${{ matrix.arch }}
+          path: ${{ env.PKG }}
+          compression-level: 0
+
+  release:
+    needs: [windows, mac]
+    if: startsWith(github.ref, 'refs/tags/suite-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Ouroboros-Suite-*
+          merge-multiple: true
+          path: out
+      - name: Publish
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # not "latest": that's the studio's own release
+          gh release create "$GITHUB_REF_NAME" out/* --latest=false --title "Ouroboros suite ${GITHUB_REF_NAME#suite-v}" \
+            --notes "Every Ouroboros app and plugin in one installer, for Windows 10 and 11, and for Macs with macOS 12 or later (Apple Silicon or Intel). Leave out any you don't want; each one is updated and removed on its own. On Linux, install the ouroboros-suite package."
