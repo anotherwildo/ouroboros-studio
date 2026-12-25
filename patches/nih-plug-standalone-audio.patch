@@ -141,7 +141,7 @@ index 9fbfb441..e7d2ff57 100644
 +    }
  }
 diff --git a/src/wrapper/standalone/backend/cpal.rs b/src/wrapper/standalone/backend/cpal.rs
-index f45adb2c..0b0a22cd 100644
+index f45adb2c..332aa28d 100644
 --- a/src/wrapper/standalone/backend/cpal.rs
 +++ b/src/wrapper/standalone/backend/cpal.rs
 @@ -12,9 +12,16 @@ use rtrb::RingBuffer;
@@ -850,7 +850,7 @@ index f45adb2c..0b0a22cd 100644
 +            .map(NonZeroU32::get)
 +            .unwrap_or(0) as usize;
 +        let num_outputs = self.output.config.channels as usize;
-+        let setup = app::take_choice().setup(num_inputs, num_outputs);
++        let setup = app::take_setup(num_inputs, num_outputs);
 +        let num_inputs = setup.inputs.min(info.inputs);
 +        let shared = Arc::new(Mutex::new(vec![Vec::new(); num_inputs]));
 +        let input = (num_inputs > 0).then(|| Input::Direct(shared.clone(), 0));

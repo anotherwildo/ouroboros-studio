@@ -51,6 +51,8 @@ pub struct View {
     pub drivers: Vec<String>,
     /// the ASIO driver that's running
     pub running: Option<(Info, Running)>,
+    /// how many inputs the app takes
+    pub takes: usize,
     /// why it isn't what you chose, if it isn't
     pub problem: String,
 }
@@ -64,6 +66,7 @@ struct App {
     changed: bool,
     settings: bool,
     running: Option<(Info, Running)>,
+    takes: usize,
     problem: String,
 }
 
@@ -98,7 +101,7 @@ fn read(file: &std::path::Path) -> Choice {
 
 /// What to show; None in a plugin, or when the app uses another kind of audio (JACK).
 pub fn view() -> Option<View> {
-    let v = with(|a| a.live.then(|| View { choice: a.choice.clone(), drivers: vec![], running: a.running.clone(), problem: a.problem.clone() }))?;
+    let v = with(|a| a.live.then(|| View { choice: a.choice.clone(), drivers: vec![], running: a.running.clone(), takes: a.takes, problem: a.problem.clone() }))?;
     Some(View { drivers: crate::drivers(), ..v })
 }
 
@@ -131,6 +134,12 @@ pub fn take_choice() -> Choice {
         a.changed = false;
         a.choice.clone()
     })
+}
+
+/// `take_choice`, for an app that takes up to `inputs` and gives `outputs`.
+pub fn take_setup(inputs: usize, outputs: usize) -> Setup {
+    with(|a| a.takes = inputs);
+    take_choice().setup(inputs, outputs)
 }
 
 /// Another driver was chosen: stop, and start again with `take_choice`.

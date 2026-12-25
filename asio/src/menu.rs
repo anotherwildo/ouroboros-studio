@@ -66,10 +66,11 @@ fn contents(ui: &mut egui::Ui, v: &app::View, mut choose: impl FnMut(Choice)) {
                 if named.is_empty() { number } else { format!("{number}  ({})", named.join(", ")) }
             };
             let (mut first, mut n) = v.choice.input;
+            n = n.min(v.takes);
             if first + n > info.inputs {
-                (first, n) = (0, info.inputs.min(2));
+                (first, n) = (0, info.inputs.min(v.takes).min(2));
             }
-            if info.inputs > 1 {
+            if info.inputs > 1 && v.takes > 0 {
                 let what = if n == 1 { "Input" } else { "Inputs" };
                 ui.menu_button(format!("{what}: {}", name(&info.input_names, first, n)), |ui| {
                     egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
@@ -79,9 +80,11 @@ fn contents(ui: &mut egui::Ui, v: &app::View, mut choose: impl FnMut(Choice)) {
                                 ui.close_menu();
                             }
                         };
-                        ui.label(RichText::new("Two, left and right").small());
-                        (0..info.inputs / 2).for_each(|p| one(ui, p * 2, 2));
-                        ui.label(RichText::new("One, on both sides").small());
+                        if v.takes > 1 {
+                            ui.label(RichText::new("Two, left and right").small());
+                            (0..info.inputs / 2).for_each(|p| one(ui, p * 2, 2));
+                            ui.label(RichText::new("One, on both sides").small());
+                        }
                         (0..info.inputs).for_each(|i| one(ui, i, 1));
                     });
                 });
@@ -127,7 +130,7 @@ mod tests {
         assert!(run(app::View { drivers: vec!["A".into()], ..Default::default() }) > 0);
         let info = crate::Info { name: "A".into(), inputs: 8, outputs: 4, input_names: vec!["Mic".into(); 8], sample_rate: 48000.0, blocks: vec![64], block: 64, ..Default::default() };
         let choice = Choice { driver: "A".into(), input: (7, 2), output: 9, ..Default::default() };
-        assert!(run(app::View { choice, running: Some((info, crate::Running { block: 64, ..Default::default() })), ..Default::default() }) > 0);
+        assert!(run(app::View { choice, takes: 2, running: Some((info, crate::Running { block: 64, ..Default::default() })), ..Default::default() }) > 0);
         assert!(run(app::View { choice: Choice { driver: "Gone".into(), ..Default::default() }, problem: "Gone isn't there".into(), ..Default::default() }) > 0);
     }
 }
