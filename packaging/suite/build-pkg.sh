@@ -64,18 +64,25 @@ out = ['<?xml version="1.0" encoding="utf-8"?>', '<installer-gui-script minSpecV
        '<title>Ouroboros suite</title>', '<welcome file="welcome.html"/>', '<conclusion file="conclusion.html"/>',
        f'<options customize="always" require-scripts="false" hostArchitectures="{os.environ["HOST"]}"/>',
        '<domains enable_localSystem="true"/>', '<os-version min="12.0"/>', "<choices-outline>"]
-for a in apps:
-    sub = f'<line choice="{a["key"]}-plugins"/>' if a["plugins"] else ""
-    out.append(f'<line choice="{a["key"]}">{sub}</line>')
-out.append("</choices-outline>")
+# An app with plugins is a group of two choices. (A choice with others inside it is switched off
+# when they are, so the plugins can't simply go inside the app's own.)
+def choice(id, title, about, pkg):
+    ref = f"net.williammaitland.suite.{pkg.replace('-', '.')}"
+    return [f'<choice id="{id}" title={q(title)} description={q(about)}><pkg-ref id="{ref}"/></choice>',
+            f'<pkg-ref id="{ref}">{pkg}.pkg</pkg-ref>']
+rest = []
 for a in apps:
     k = a["key"]
-    out.append(f'<choice id="{k}" title={q(a["name"])} description={q(a["about"])}><pkg-ref id="net.williammaitland.suite.{k}"/></choice>')
-    out.append(f'<pkg-ref id="net.williammaitland.suite.{k}">{k}.pkg</pkg-ref>')
     if a["plugins"]:
-        out.append(f'<choice id="{k}-plugins" title="CLAP and VST3 plugins" description="For your DAW">'
-                   f'<pkg-ref id="net.williammaitland.suite.{k}.plugins"/></choice>')
-        out.append(f'<pkg-ref id="net.williammaitland.suite.{k}.plugins">{k}-plugins.pkg</pkg-ref>')
+        out.append(f'<line choice="{k}-group"><line choice="{k}"/><line choice="{k}-plugins"/></line>')
+        rest.append(f'<choice id="{k}-group" title={q(a["name"])} description={q(a["about"])}/>')
+        rest += choice(k, "App", a["about"], k)
+        rest += choice(k + "-plugins", "CLAP and VST3 plugins", "For your DAW", k + "-plugins")
+    else:
+        out.append(f'<line choice="{k}"/>')
+        rest += choice(k, a["name"], a["about"], k)
+out.append("</choices-outline>")
+out += rest
 out.append("</installer-gui-script>")
 open(w + "/Distribution.xml", "w").write("\n".join(out))
 html = '<!doctype html><meta charset="utf-8"><body style="font: 13px -apple-system">{}</body>'
