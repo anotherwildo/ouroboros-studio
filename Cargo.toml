@@ -33,6 +33,7 @@ ouroboros-jam = { git = "https://github.com/anotherwildo/ouroboros", branch = "m
 # WASAPI and Windows' MIDI, CoreAudio and CoreMIDI (and ALSA on Linux with --backend native)
 cpal = "0.15"
 midir = "0.9"
+ouroboros-asio = { path = "asio" }  # an interface's own low-delay driver, on Windows
 # MIDI Bridge's routing and message processing, for the MIDI page
 midi-bridge-core = { git = "https://github.com/anotherwildo/midi-bridge", branch = "main" }
 tae-core = { git = "https://github.com/anotherwildo/tae-control", optional = true }  # with ALSA: the TAE pedal's MIDI link

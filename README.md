@@ -328,13 +328,17 @@ and Intel, and comes with the releases from the next one on.
 - **Audio** in the top bar picks the input and the output. They can be two devices, even at
   two sample rates; one interface for both has the least delay. If the one you chose isn't
   connected the usual one is used, and it changes over when you plug yours in.
+- **ASIO** (Windows): most audio interfaces come with an ASIO driver, which has the least
+  delay for playing live. Pick it as the **Driver** in **Audio**, then the smallest block size
+  that doesn't crackle. Its own settings open from there too. Other programs may not be able
+  to use the interface meanwhile. If it isn't connected, Windows' own audio takes over.
 - **MIDI controllers** are found by themselves, plugged in before or after you open the
   studio. Windows lets one program at a time use a controller, so close the looper (or
   whatever else has it) first.
 - Only that computer can open the studio, until you tick **Use it from my phone or tablet**
   in the icon's menu, which then shows the address. Windows asks once whether to allow it;
   anybody on the same network can open it, so leave it off on networks you don't trust.
-- It uses the system's own audio (WASAPI and CoreAudio). JACK and LV2 plugins are
+- Without ASIO it uses the system's own audio (WASAPI and CoreAudio). JACK and LV2 plugins are
   Linux-only, and so are the outboard inserts: there the outboard pedal passes the sound
   straight through. The TAE pedal reaches the unit over USB MIDI.
 
@@ -344,6 +348,9 @@ To build it yourself (CMake is needed, for Opus):
 cargo build --release --no-default-features --features tae,jam
 ./target/release/ouroboros-studio
 ```
+
+ASIO is a trademark and software of Steinberg Media Technologies GmbH; `asio/` follows the
+ASIO SDK, used under the GPLv3.
 
 On Linux, `--backend native` uses the same code through ALSA instead of JACK.
 

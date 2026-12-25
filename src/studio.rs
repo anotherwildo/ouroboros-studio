@@ -1388,7 +1388,20 @@ impl Studio {
                 if let Some(x) = s("output") {
                     choice.output = x;
                 }
+                if let Some(x) = s("asio") {
+                    // another driver, with its own block size
+                    choice.asio = x;
+                    choice.block = 0;
+                }
+                if let Some(x) = u("block") {
+                    choice.block = x as usize;
+                }
                 c.send(crate::native::Req::Use(choice));
+            }
+            "asio_settings" => {
+                if let Some(c) = &self.audio {
+                    c.send(crate::native::Req::AsioSettings);
+                }
             }
             "midi_out_device" => {
                 let n = u("n").unwrap_or(0) as usize;

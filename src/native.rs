@@ -9,6 +9,9 @@
 //! A supervisor thread owns the streams. When you choose another device, or the
 //! one in use is unplugged or comes back, it stops the audio, builds the studio
 //! again at the new sample rate from its saved session and loops, and carries on.
+//! On Windows the output can be an interface's own ASIO driver instead ([`ouroboros_asio`]),
+//! which has the least delay: input and output come together, on one clock.
+//!
 //! With no output at all the studio still runs, silently, so the page can say so.
 
 use crate::backend::{INPUTS, MAX_BLOCK, OUTPUTS};
@@ -36,6 +39,10 @@ pub const NO_INPUT: &str = "(none)";
 pub struct Choice {
     pub input: String,
     pub output: String,
+    /// an ASIO driver, used instead of both
+    pub asio: String,
+    /// its block size; 0 for the one set in its own settings
+    pub block: usize,
 }
 
 impl Choice {
@@ -61,12 +68,26 @@ pub struct View {
     pub using_input: String,
     pub using_output: String,
     pub midi_inputs: Vec<String>,
+    /// the installed ASIO drivers
+    pub asio_drivers: Vec<String>,
+    /// the one that's running
+    pub asio: Option<AsioView>,
     /// why it isn't what you chose, if it isn't
     pub problem: String,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct AsioView {
+    pub block: usize,
+    pub blocks: Vec<usize>,
+    /// what the driver says it takes, in and back out
+    pub delay_ms: f32,
+}
+
 pub enum Req {
     Use(Choice),
+    /// open the ASIO driver's own settings
+    AsioSettings,
     /// look for devices again
     Refresh,
 }
@@ -113,9 +134,16 @@ fn supervise(home: PathBuf, ready: mpsc::Sender<Arc<Mutex<Studio>>>) {
                 ctl.view.lock().choice = c;
                 true
             }
+            Ok(Req::AsioSettings) => {
+                if let Some(d) = &run.asio {
+                    d.settings();
+                }
+                false
+            }
             Ok(Req::Refresh) => {
                 let (i, o) = names();
                 let mut v = ctl.view.lock();
+                v.asio_drivers = ouroboros_asio::drivers();
                 (v.inputs, v.outputs) = (i, o);
                 drop(v);
                 shared.lock().version += 1;
@@ -131,7 +159,7 @@ fn supervise(home: PathBuf, ready: mpsc::Sender<Arc<Mutex<Studio>>>) {
                 let now = run.beats.load(Ordering::Relaxed);
                 still = if now == beats { still + 1 } else { 0 };
                 beats = now;
-                let gone = run.failed.load(Ordering::Relaxed) || still >= 2;
+                let gone = run.failed.load(Ordering::Relaxed) || still >= 2 || run.asio.as_ref().is_some_and(|d| d.needs_restart());
                 // something you chose is missing: has anything been plugged in?
                 gone || (run.incomplete && {
                     let (i, o) = names();
@@ -163,8 +191,8 @@ fn boot(home: &Path, ctl: &Control) -> (Studio, Running) {
         let (engine, remote) = Engine::new(plan.sr, MAX_BLOCK);
         let mut st = Studio::new(plan.sr, MAX_BLOCK, home.to_path_buf(), remote, true);
         st.set_backend("native");
-        let silent = plan.out.is_none();
-        match start(engine, st.router.clone(), &plan) {
+        let silent = plan.out.is_none() && plan.asio.is_none();
+        match start(engine, st.router.clone(), &mut plan) {
             Ok(run) => {
                 st.io = run.io;
                 st.audio = Some(ctl.clone());
@@ -179,6 +207,8 @@ fn boot(home: &Path, ctl: &Control) -> (Studio, Running) {
                     using_input: run.input.clone(),
                     using_output: run.output.clone(),
                     midi_inputs: run.midi.names(),
+                    asio_drivers: ouroboros_asio::drivers(),
+                    asio: run.asio_view.clone(),
                     problem: plan.problem,
                 };
                 eprintln!(
@@ -195,6 +225,12 @@ fn boot(home: &Path, ctl: &Control) -> (Studio, Running) {
             }
             // the silent one can't fail for want of a device
             Err(e) if silent => panic!("the audio thread didn't start: {e}"),
+            // an ASIO driver that won't start: Windows' own audio instead
+            Err(e) if !choice.asio.is_empty() && plan.windows_after_asio => {
+                st.close();
+                plan = Plan::windows(&choice);
+                plan.asio_problem(&choice.asio, &e);
+            }
             Err(e) => {
                 st.close();
                 plan = Plan::silent(format!("Couldn't start {} ({e}). Choose another one with the Audio button.", plan.out_name()));
@@ -220,6 +256,11 @@ fn names() -> (Vec<String>, Vec<String>) {
 type Picked = (cpal::Device, cpal::SupportedStreamConfig);
 
 struct Plan {
+    /// takes the place of `out` and `input`
+    asio: Option<ouroboros_asio::Driver>,
+    block: usize,
+    /// `asio` was chosen and opened, so Windows' audio hasn't been tried
+    windows_after_asio: bool,
     out: Option<Picked>,
     input: Option<Picked>,
     sr: f32,
@@ -228,7 +269,7 @@ struct Plan {
 
 impl Plan {
     fn silent(problem: String) -> Self {
-        Self { out: None, input: None, sr: 48000.0, problem }
+        Self { asio: None, block: 0, windows_after_asio: false, out: None, input: None, sr: 48000.0, problem }
     }
 
     fn out_name(&self) -> String {
@@ -236,6 +277,25 @@ impl Plan {
     }
 
     fn new(c: &Choice) -> Self {
+        if c.asio.is_empty() {
+            return Self::windows(c);
+        }
+        match ouroboros_asio::Driver::open(&c.asio) {
+            Ok(d) => Self { sr: d.info.sample_rate as f32, asio: Some(d), block: c.block, windows_after_asio: true, out: None, input: None, problem: String::new() },
+            Err(e) => {
+                let mut p = Self::windows(c);
+                p.asio_problem(&c.asio, &e);
+                p
+            }
+        }
+    }
+
+    fn asio_problem(&mut self, name: &str, e: &str) {
+        self.problem = format!("Couldn't use {name}: {e}. Using Windows' own audio for now{}{}", if self.problem.is_empty() { "" } else { ". " }, self.problem);
+    }
+
+    /// The system's own audio.
+    fn windows(c: &Choice) -> Self {
         let host = cpal::default_host();
         let mut problem = vec![];
         let named = |list: Option<Vec<cpal::Device>>, name: &str| list.and_then(|l| l.into_iter().find(|d| d.name().is_ok_and(|n| n == name)));
@@ -288,12 +348,14 @@ impl Plan {
                 None
             }
         });
-        Self { out: Some((out, out_cfg)), input, sr: sr.0 as f32, problem: problem.join(". ") }
+        Self { asio: None, block: 0, windows_after_asio: false, out: Some((out, out_cfg)), input, sr: sr.0 as f32, problem: problem.join(". ") }
     }
 }
 
 struct Running {
     // dropped in this order: the streams (with the engine), then MIDI
+    asio: Option<ouroboros_asio::Driver>,
+    asio_view: Option<AsioView>,
     _input: Option<cpal::Stream>,
     _output: Option<cpal::Stream>,
     _silent: Option<Silent>,
@@ -312,21 +374,22 @@ struct Running {
 }
 
 /// Runs the engine for this many frames, giving each to the function.
-type Render = Box<dyn FnMut(usize, &mut dyn FnMut(usize, &[f32])) + Send>;
+/// ASIO brings the input along; the others' comes through the ring.
+type Render = Box<dyn FnMut(usize, Option<&[Vec<f32>]>, &mut dyn FnMut(usize, &[f32])) + Send>;
 
 impl Running {
     /// Stop the sound and end what's being recorded, so every loop gets saved.
     /// The engine is run from here for that: the device may have been unplugged.
     fn finish(self, shared: &Mutex<Studio>) {
-        let Self { _input, _output, _silent, midi, render, .. } = self;
-        drop((_input, _output, _silent, midi));
+        let Self { asio, _input, _output, _silent, midi, render, .. } = self;
+        drop((asio, _input, _output, _silent, midi));
         let mut render = render.lock();
         shared.lock().stop_loops();
         let until = Instant::now() + Duration::from_secs(5);
         let mut blocks = 0;
         // a few blocks for the stop to arrive and be reported
         while blocks < 20 || (!shared.lock().loops_saved() && Instant::now() < until) {
-            render(480, &mut |_, _| {});
+            render(480, None, &mut |_, _| {});
             shared.lock().poll();
             blocks += 1;
             std::thread::sleep(Duration::from_millis(1));
@@ -346,7 +409,7 @@ impl Drop for Silent {
     }
 }
 
-fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Running, String> {
+fn start(mut engine: Engine, router: SharedRouter, plan: &mut Plan) -> Result<Running, String> {
     let failed = Arc::new(AtomicBool::new(false));
     let beats = Arc::new(AtomicU64::new(0));
     let on_error = |what: &'static str| {
@@ -407,7 +470,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
     let mut r = vec![0.0f32; MAX_BLOCK];
     let mut msgs: Vec<[u8; 3]> = Vec::with_capacity(1024);
     let alive = beats.clone();
-    let render: Render = Box::new(move |frames: usize, write: &mut dyn FnMut(usize, &[f32])| {
+    let render: Render = Box::new(move |frames: usize, brought: Option<&[Vec<f32>]>, write: &mut dyn FnMut(usize, &[f32])| {
         alive.fetch_add(1, Ordering::Relaxed);
         msgs.clear();
         while let Ok(m) = midi_rx.pop() {
@@ -417,7 +480,11 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
         let mut done = 0;
         while done < frames {
             let n = (frames - done).min(MAX_BLOCK);
-            if let Some(b) = bridge.as_mut() {
+            if let Some(x) = brought {
+                for (i, x) in ins.iter_mut().zip(x) {
+                    i[..n].copy_from_slice(&x[done..done + n]);
+                }
+            } else if let Some(b) = bridge.as_mut() {
                 b.read(n, &mut ins);
             }
             let refs: [&[f32]; INPUTS] = std::array::from_fn(|i| &ins[i][..n]);
@@ -448,6 +515,27 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
 
     let name = |p: &Option<Picked>| p.as_ref().and_then(|(d, _)| d.name().ok()).unwrap_or_default();
     let incomplete = !plan.problem.is_empty();
+    if let Some(mut d) = plan.asio.take() {
+        let engine = render.clone();
+        let process = move |i: &[Vec<f32>], o: &mut [Vec<f32>], n: usize| {
+            engine.lock()(n, Some(i), &mut |k, frame| {
+                for (o, x) in o.iter_mut().zip(frame) {
+                    o[k] = *x;
+                }
+            });
+        };
+        let r = d.start(plan.block, INPUTS, OUTPUTS, Box::new(process))?;
+        let info = d.info.clone();
+        return Ok(Running {
+            asio_view: Some(AsioView { block: r.block, blocks: info.blocks, delay_ms: ((r.input_delay + r.output_delay) as f64 / info.sample_rate * 1000.0) as f32 }),
+            asio: Some(d),
+            _input: None, _output: None, _silent: None, midi, render, failed, beats, incomplete,
+            input: if info.inputs > 0 { info.name.clone() } else { String::new() },
+            output: info.name,
+            io: (info.inputs.clamp(2, INPUTS), info.outputs.clamp(2, OUTPUTS)),
+        });
+    }
+
     let input_name = if input.is_some() { name(&plan.input) } else { String::new() };
     let Some((dev, cfg)) = &plan.out else {
         let stop = Arc::new(AtomicBool::new(false));
@@ -460,7 +548,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
                 let begin = Instant::now();
                 let mut blocks = 0u32;
                 while !stopped.load(Ordering::Relaxed) {
-                    engine.lock()(block, &mut |_, _| {});
+                    engine.lock()(block, None, &mut |_, _| {});
                     blocks += 1;
                     let (due, now) = (Duration::from_millis(10) * blocks, begin.elapsed());
                     if due > now {
@@ -470,7 +558,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
             })
             .map_err(|e| e.to_string())?;
         return Ok(Running {
-            _input: None, _output: None, _silent: Some(Silent(stop, Some(t))), midi, render, failed, beats, incomplete,
+            asio: None, asio_view: None, _input: None, _output: None, _silent: Some(Silent(stop, Some(t))), midi, render, failed, beats, incomplete,
             input: String::new(), output: String::new(), io: (2, 2),
         });
     };
@@ -490,7 +578,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
     }
     output.play().map_err(|e| e.to_string())?;
     Ok(Running {
-        _input: input, _output: Some(output), _silent: None, midi, render, failed, beats, incomplete,
+        asio: None, asio_view: None, _input: input, _output: Some(output), _silent: None, midi, render, failed, beats, incomplete,
         input: input_name,
         output: name(&plan.out),
         io: (in_ch.clamp(2, INPUTS), out_ch.clamp(2, OUTPUTS)),
@@ -523,7 +611,7 @@ fn out_stream<T: SizedSample + FromSample<f32>>(
         move |data: &mut [T], _: &_| {
             let frames = data.len() / ch;
             // nobody else has it while the stream runs, so this never waits
-            render.lock()(frames, &mut |i, v| {
+            render.lock()(frames, None, &mut |i, v| {
                 let f = &mut data[i * ch..(i + 1) * ch];
                 for (c, x) in f.iter_mut().enumerate() {
                     *x = T::from_sample(v.get(c).copied().unwrap_or(0.0));
@@ -860,7 +948,7 @@ mod tests {
         let (engine, remote) = Engine::new(48000.0, MAX_BLOCK);
         let mut st = Studio::new(48000.0, MAX_BLOCK, home.clone(), remote, true);
         st.audio = Some(ctl);
-        let run = start(engine, st.router.clone(), &Plan::silent("nothing here".into())).unwrap();
+        let run = start(engine, st.router.clone(), &mut Plan::silent("nothing here".into())).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let n = run.beats.load(Ordering::Relaxed);
         assert!((15..60).contains(&n), "{n} blocks in 0.3 s");
