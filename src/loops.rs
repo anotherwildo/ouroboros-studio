@@ -723,6 +723,7 @@ mod tests {
         for _ in 0..200 {
             run(&mut st, &mut ctx, 4, 0.0);
             remote.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10)); // the disk
             if remote.all_saved() && remote.snap.has_loop[1] {
                 break;
             }
@@ -742,6 +743,7 @@ mod tests {
         for _ in 0..200 {
             run(&mut st, &mut ctx, 4, 0.0);
             remote.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10)); // the disk
             if remote.all_saved() && remote.snap.version[1] != saved_version {
                 break;
             }
