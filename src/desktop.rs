@@ -219,13 +219,13 @@ pub fn run(args: &[String], home: PathBuf) -> ! {
         };
     })));
     let ui = events.create_proxy();
-    TrayIconEvent::set_event_handler(Some(Arc::new(move |e: TrayIconEvent| {
+    TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
             if cfg!(windows) {
                 let _ = ui.send_event(Ev::Open);
             }
         }
-    })));
+    }));
 
     let mut icon = None;
     let mut ready = false;
