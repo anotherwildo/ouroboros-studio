@@ -224,7 +224,8 @@ enum Ask {
 
 pub struct Thread {
     tx: mpsc::Sender<Ask>,
-    done: mpsc::Receiver<()>,
+    /// in a Mutex so a `Driver` can be shared between threads
+    done: std::sync::Mutex<mpsc::Receiver<()>>,
 }
 
 /// A driver is another company's code, and can hang: don't hang with it.
@@ -261,7 +262,7 @@ impl Thread {
             })
             .map_err(|e| e.to_string())?;
         let info = up_rx.recv_timeout(PATIENCE).map_err(|_| "it doesn't answer".to_string())??;
-        Ok((Self { tx, done }, info))
+        Ok((Self { tx, done: std::sync::Mutex::new(done) }, info))
     }
 
     pub fn start(&self, block: usize, inputs: usize, outputs: usize, process: Process) -> Result<Running, String> {
@@ -278,7 +279,7 @@ impl Thread {
 impl Drop for Thread {
     fn drop(&mut self) {
         let _ = self.tx.send(Ask::Close);
-        if self.done.recv_timeout(PATIENCE).is_err() {
+        if self.done.get_mut().is_ok_and(|d| d.recv_timeout(PATIENCE).is_err()) {
             eprintln!("The ASIO driver didn't close");
         }
     }

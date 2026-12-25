@@ -126,6 +126,7 @@ fn top_bar(ui: &mut egui::Ui, c: &mut Control, st: &mut UiState) {
         meter(ui, "In", c.meter.0);
         meter(ui, "Out", c.meter.1);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ouroboros_asio::menu::audio(ui);
             if ui.small_button("Library folder").on_hover_text(c.lib.display().to_string()).clicked() {
                 let _ = std::fs::create_dir_all(&c.lib);
                 ouroboros_pedals::platform::open(&c.lib);

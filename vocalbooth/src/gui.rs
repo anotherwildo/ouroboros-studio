@@ -98,6 +98,8 @@ fn top(ui: &mut egui::Ui, params: &VocalBoothParams, setter: &ParamSetter, st: &
             ui.label(RichText::new("Output").color(DIM));
             ui.add(ParamSlider::for_param(&b.values[i], setter).with_width(180.0));
         }
+        ui.add_space(16.0);
+        ouroboros_asio::menu::audio(ui);
     });
     if let Some(e) = &st.error {
         ui.colored_label(LED, e);
