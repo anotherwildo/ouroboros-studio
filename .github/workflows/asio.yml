@@ -1,0 +1,34 @@
+# The ASIO library (asio/) against Steinberg's own sample driver, built from their SDK
+# (GPLv3). The driver makes test tones and needs no hardware.
+name: ASIO
+on:
+  push:
+    branches: ["**"]
+    paths: ["asio/**", ".github/workflows/asio.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: audiosdk/asio
+          ref: 496a0765b8bb9c26f764f22f9a9712a937177db2
+          path: sdk
+      - name: Build and register the sample driver
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cd sdk\driver\asiosample
+          (echo LIBRARY ASIOSample& echo EXPORTS& echo DllGetClassObject PRIVATE& echo DllCanUnloadNow PRIVATE& echo DllRegisterServer PRIVATE& echo DllUnregisterServer PRIVATE) > sample.def
+          cl /nologo /LD /EHsc /MT /permissive /w /D WIN32 /D _WINDOWS /D _CRT_SECURE_NO_DEPRECATE /I ..\..\common /I . asiosmpl.cpp wintimer.cpp ..\..\common\combase.cpp ..\..\common\dllentry.cpp ..\..\common\register.cpp /Fe:ASIOSample.dll /link /DEF:sample.def winmm.lib ole32.lib user32.lib advapi32.lib uuid.lib
+          if errorlevel 1 exit /b 1
+          regsvr32 /s ASIOSample.dll
+          if errorlevel 1 exit /b 1
+          reg query HKLM\SOFTWARE\ASIO /s
+      - run: cargo test -p ouroboros-asio
+      - run: cargo run -p ouroboros-asio --example check -- "ASIO Sample Driver"
+        timeout-minutes: 10

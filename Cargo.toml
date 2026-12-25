@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 description = "Ouroboros Studio: a looper-first studio engine with per-room pedalboards, controlled from a browser"
 
 [workspace]
-members = ["pedals", "plugin", "vocalbooth", "sampler", "xtask"]
+members = ["asio", "pedals", "plugin", "vocalbooth", "sampler", "xtask"]
 default-members = [".", "pedals"]
 resolver = "2"
 
