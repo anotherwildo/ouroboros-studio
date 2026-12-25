@@ -2,8 +2,8 @@
 
     check-studio.py PORT
 
-Turns pedals on, records a loop, changes the audio input (which restarts the
-audio) and sees that everything is still there.
+Turns pedals on, records a loop, changes the audio input or the ASIO block size
+(which restarts the audio) and sees that everything is still there.
 """
 import asyncio
 import json
@@ -65,23 +65,30 @@ print("the drums play: level", round(m["live"]["master"][0], 3))
 
 rid = str(drums["id"])
 first = lambda m: m["loops"][rid]["tracks"][0]
-do(type="loop", room=drums["id"], track=0, **{"do": "rec_play"})
+press = lambda: do(type="loop", room=drums["id"], track=0, **{"do": "rec_play"})
+going = lambda m: first(m)["state"] in ("recording", "playing", "overdubbing") and not first(m)["waiting"]
+press()
+asyncio.run(live(going))  # it starts on the measure
 time.sleep(3)
-do(type="loop", room=drums["id"], track=0, **{"do": "rec_play"})
-m = asyncio.run(live(lambda m: first(m)["has_loop"] and not first(m)["waiting"]))
-print("recorded a loop:", json.dumps(first(m)))
+press()
+m = asyncio.run(live(lambda m: going(m) and first(m)["has_loop"] and first(m)["peak"] > 0.01))
+print("the loop plays:", json.dumps(first(m)))
 
-v = state()["version"]
-do(type="audio_device", input="(none)")
+# with ASIO, its block size; otherwise the input
+asio = s["audio"]["asio"]
+change = {"block": asio["block"]} if asio else {"input": "(none)"}
+do(type="audio_device", **change)
 for _ in range(60):
     time.sleep(0.5)
     s = state()
-    if s["audio"]["choice"]["input"] == "(none)" and s["audio"]["using_input"] == "":
+    a = s["audio"]
+    if all(a["choice"][k] == v for k, v in change.items()) and (a["asio"] or a["using_input"] == ""):
         break
 else:
-    sys.exit("the input didn't change")
+    sys.exit("the audio didn't change")
 time.sleep(1)
 m = asyncio.run(live(lambda m: first(m)["has_loop"] and not first(m)["waiting"]))
 assert len(state()["rooms"]) == 5
-print("after changing the input, the loop is still there:", json.dumps(first(m)))
-do(type="audio_device", input="")
+print("after changing the audio, the loop is still there:", json.dumps(first(m)))
+assert bool(state()["audio"]["asio"]) == bool(asio)
+do(type="audio_device", **({"block": 0} if asio else {"input": ""}))
