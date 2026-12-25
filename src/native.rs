@@ -143,15 +143,10 @@ fn supervise(home: PathBuf, ready: mpsc::Sender<Arc<Mutex<Studio>>>) {
         };
         if restart {
             still = 0;
-            // give a loop that was just recorded a moment to be written
-            let until = Instant::now() + Duration::from_millis(1500);
-            while !run.failed.load(Ordering::Relaxed) && !shared.lock().loops_saved() && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            run.finish(&shared);
             // nothing may change the session while it's being read back
             let mut st = shared.lock();
             st.close();
-            drop(run);
             let (mut new, r) = boot(&home, &ctl);
             new.version = st.version + 1;
             *st = new;
@@ -303,6 +298,8 @@ struct Running {
     _output: Option<cpal::Stream>,
     _silent: Option<Silent>,
     midi: MidiIns,
+    /// the engine, for `finish`
+    render: Arc<Mutex<Render>>,
     failed: Arc<AtomicBool>,
     /// counts output blocks: a sign of life
     beats: Arc<AtomicU64>,
@@ -312,6 +309,29 @@ struct Running {
     output: String,
     /// the interface's inputs and outputs
     io: (usize, usize),
+}
+
+/// Runs the engine for this many frames, giving each to the function.
+type Render = Box<dyn FnMut(usize, &mut dyn FnMut(usize, &[f32])) + Send>;
+
+impl Running {
+    /// Stop the sound and end what's being recorded, so every loop gets saved.
+    /// The engine is run from here for that: the device may have been unplugged.
+    fn finish(self, shared: &Mutex<Studio>) {
+        let Self { _input, _output, _silent, midi, render, .. } = self;
+        drop((_input, _output, _silent, midi));
+        let mut render = render.lock();
+        shared.lock().stop_loops();
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut blocks = 0;
+        // a few blocks for the stop to arrive and be reported
+        while blocks < 20 || (!shared.lock().loops_saved() && Instant::now() < until) {
+            render(480, &mut |_, _| {});
+            shared.lock().poll();
+            blocks += 1;
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 /// Runs the engine with no device, in real time.
@@ -387,7 +407,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
     let mut r = vec![0.0f32; MAX_BLOCK];
     let mut msgs: Vec<[u8; 3]> = Vec::with_capacity(1024);
     let alive = beats.clone();
-    let mut render = move |frames: usize, write: &mut dyn FnMut(usize, &[f32])| {
+    let render: Render = Box::new(move |frames: usize, write: &mut dyn FnMut(usize, &[f32])| {
         alive.fetch_add(1, Ordering::Relaxed);
         msgs.clear();
         while let Ok(m) = midi_rx.pop() {
@@ -423,7 +443,8 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
             }
             done += n;
         }
-    };
+    });
+    let render = Arc::new(Mutex::new(render));
 
     let name = |p: &Option<Picked>| p.as_ref().and_then(|(d, _)| d.name().ok()).unwrap_or_default();
     let incomplete = !plan.problem.is_empty();
@@ -431,6 +452,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
     let Some((dev, cfg)) = &plan.out else {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let engine = render.clone();
         let t = std::thread::Builder::new()
             .name("silent-audio".into())
             .spawn(move || {
@@ -438,7 +460,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
                 let begin = Instant::now();
                 let mut blocks = 0u32;
                 while !stopped.load(Ordering::Relaxed) {
-                    render(block, &mut |_, _| {});
+                    engine.lock()(block, &mut |_, _| {});
                     blocks += 1;
                     let (due, now) = (Duration::from_millis(10) * blocks, begin.elapsed());
                     if due > now {
@@ -448,7 +470,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
             })
             .map_err(|e| e.to_string())?;
         return Ok(Running {
-            _input: None, _output: None, _silent: Some(Silent(stop, Some(t))), midi, failed, beats, incomplete,
+            _input: None, _output: None, _silent: Some(Silent(stop, Some(t))), midi, render, failed, beats, incomplete,
             input: String::new(), output: String::new(), io: (2, 2),
         });
     };
@@ -457,9 +479,9 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
     let config: cpal::StreamConfig = cfg.clone().into();
     let err = on_error("output");
     let output = match cfg.sample_format() {
-        SampleFormat::F32 => out_stream::<f32>(dev, &config, out_ch, render, err),
-        SampleFormat::I16 => out_stream::<i16>(dev, &config, out_ch, render, err),
-        SampleFormat::I32 => out_stream::<i32>(dev, &config, out_ch, render, err),
+        SampleFormat::F32 => out_stream::<f32>(dev, &config, out_ch, render.clone(), err),
+        SampleFormat::I16 => out_stream::<i16>(dev, &config, out_ch, render.clone(), err),
+        SampleFormat::I32 => out_stream::<i32>(dev, &config, out_ch, render.clone(), err),
         other => return Err(format!("unsupported output format {other}")),
     }
     .map_err(|e| e.to_string())?;
@@ -468,7 +490,7 @@ fn start(mut engine: Engine, router: SharedRouter, plan: &Plan) -> Result<Runnin
     }
     output.play().map_err(|e| e.to_string())?;
     Ok(Running {
-        _input: input, _output: Some(output), _silent: None, midi, failed, beats, incomplete,
+        _input: input, _output: Some(output), _silent: None, midi, render, failed, beats, incomplete,
         input: input_name,
         output: name(&plan.out),
         io: (in_ch.clamp(2, INPUTS), out_ch.clamp(2, OUTPUTS)),
@@ -493,14 +515,15 @@ fn out_stream<T: SizedSample + FromSample<f32>>(
     dev: &cpal::Device,
     config: &cpal::StreamConfig,
     ch: usize,
-    mut render: impl FnMut(usize, &mut dyn FnMut(usize, &[f32])) + Send + 'static,
+    render: Arc<Mutex<Render>>,
     err: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, cpal::BuildStreamError> {
     dev.build_output_stream(
         config,
         move |data: &mut [T], _: &_| {
             let frames = data.len() / ch;
-            render(frames, &mut |i, v| {
+            // nobody else has it while the stream runs, so this never waits
+            render.lock()(frames, &mut |i, v| {
                 let f = &mut data[i * ch..(i + 1) * ch];
                 for (c, x) in f.iter_mut().enumerate() {
                     *x = T::from_sample(v.get(c).copied().unwrap_or(0.0));

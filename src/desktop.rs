@@ -10,7 +10,7 @@ use ouroboros_studio::{native, web};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -210,22 +210,22 @@ pub fn run(args: &[String], home: PathBuf) -> ! {
     });
 
     let ui = events.create_proxy();
-    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         let _ = match e.id().0.as_str() {
             "open" => ui.send_event(Ev::Open),
             "lan" => ui.send_event(Ev::Lan),
             "quit" => ui.send_event(Ev::Quit),
             _ => Ok(()),
         };
-    }));
+    })));
     let ui = events.create_proxy();
-    TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| {
+    TrayIconEvent::set_event_handler(Some(Arc::new(move |e: TrayIconEvent| {
         if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
             if cfg!(windows) {
                 let _ = ui.send_event(Ev::Open);
             }
         }
-    }));
+    })));
 
     let mut icon = None;
     let mut ready = false;
@@ -277,9 +277,11 @@ pub fn run(args: &[String], home: PathBuf) -> ! {
             }
             Event::UserEvent(Ev::Quit) => {
                 icon = None; // so it doesn't stay by the clock
-                // a loop that was just recorded is still being written
+                // end what's being recorded, and let it be written
                 if let Ok(s) = studio_rx.try_recv() {
-                    let until = Instant::now() + Duration::from_secs(3);
+                    s.lock().stop_loops();
+                    std::thread::sleep(Duration::from_millis(250));
+                    let until = Instant::now() + Duration::from_secs(5);
                     while Instant::now() < until && !s.lock().loops_saved() {
                         std::thread::sleep(Duration::from_millis(50));
                     }

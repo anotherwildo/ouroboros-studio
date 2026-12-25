@@ -11,6 +11,7 @@
 
 use crate::board::Engine;
 use crate::pedal::{Inserts, INSERTS};
+#[cfg(feature = "jack")]
 use ouroboros_pedals::clock as board_clock;
 
 pub const INPUTS: usize = crate::board::HW_INPUTS;

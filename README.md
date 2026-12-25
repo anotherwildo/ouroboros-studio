@@ -280,12 +280,12 @@ CLAP and VST3 plugins):
 - **Debian 13 and Ubuntu 26.04:** add [Wildo's apt repository](https://github.com/anotherwildo/Packages#install), then `sudo apt install ouroboros-studio`
 - **Arch:** the AUR package is on the way; until then, build it from source (below)
 - **macOS:** the pedalboard (app, CLAP and VST3, for Apple Silicon and Intel)
-  is on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases).
-  The studio itself builds from source on a Mac (below).
+  is on the [releases page](https://github.com/anotherwildo/ouroboros-studio/releases),
+  and the studio itself will be, from the next release ([more](#on-windows-and-macos)).
 - **Windows 10 or 11:** the Pedalboard, Vocal Booth and Sampler each have a setup
   program on the same page, with the app and the CLAP and VST3 plugins. Until they're
   signed, Windows warns you: click **More info**, then **Run anyway**. The studio itself
-  isn't on Windows yet.
+  gets one with the next release ([more](#on-windows-and-macos)).
 
 **The whole suite in one go** (Ouroboros, Synth, BeatPad, Pedalboard, Vocal Booth, Sampler,
 MIDI Bridge, TAE Control and Controllers, with their plugins): for Windows and macOS there's an

@@ -665,6 +665,13 @@ impl Studio {
         }
     }
 
+    /// Stop every loop, ending what's being recorded.
+    pub fn stop_loops(&mut self) {
+        for l in self.loops.values_mut() {
+            l.action(crate::loops::parse_action("stop_all", 0).unwrap());
+        }
+    }
+
     /// Every loop is on the disk.
     pub fn loops_saved(&self) -> bool {
         self.loops.values().all(|l| l.all_saved())
