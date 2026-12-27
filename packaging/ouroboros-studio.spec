@@ -2,7 +2,7 @@
 # Built on Fedora Copr from a source RPM made by .copr/Makefile. The build
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on
 # (copr-cli --enable-net on): the git dependencies and nih-plug can't be vendored.
-%global fallback_version 0.9.0
+%global fallback_version 0.10.0
 %global debug_package %{nil}
 
 Name:           ouroboros-studio
@@ -130,6 +130,11 @@ cargo test --release --locked -p ouroboros-pedals -p ouroboros-studio -p ourobor
 %license LICENSE
 
 %changelog
+* Sun Dec 27 2026 anotherwildo - 0.10.0-1
+- The studio runs as an app on Windows and macOS
+- Pedalboard, Vocal Booth and Sampler for Windows, with ASIO
+- Loop tracks, drums and MIDI: the looper 0.5, BeatPad 0.5 and MIDI Bridge 0.4
+
 * Wed Dec 23 2026 anotherwildo - 0.9.0-1
 - SoundFonts (.sf2) in the Sampler, with a preset chooser
 - Ouroboros Sampler: the Sampler as an app and a CLAP/VST3 instrument plugin for any DAW
