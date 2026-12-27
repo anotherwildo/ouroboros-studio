@@ -394,7 +394,7 @@ dependencies = [
 [[package]]
 name = "beatpad-core"
 version = "0.2.0"
-source = "git+https://github.com/anotherwildo/beatpad?branch=main#589d0fc0410f21705090df6715dc4e075c582e63"
+source = "git+https://github.com/anotherwildo/beatpad?branch=main#f88fbdf24cfd32316e6705ec55c05eae8b423a76"
 dependencies = [
  "flate2",
  "serde",
@@ -2287,8 +2287,8 @@ dependencies = [
 
 [[package]]
 name = "midi-bridge-core"
-version = "0.3.0"
-source = "git+https://github.com/anotherwildo/midi-bridge?branch=main#69819baf7dace5ee905ffc86ef28c2e04a52106b"
+version = "0.4.0"
+source = "git+https://github.com/anotherwildo/midi-bridge?branch=main#566c9ab543b745ead90b767c6c26db1132f376f1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3104,7 +3104,7 @@ dependencies = [
 [[package]]
 name = "ouroboros-engine"
 version = "0.2.0"
-source = "git+https://github.com/anotherwildo/ouroboros?branch=main#85a946eb4089abe93ee93a310b4b527a408a23f7"
+source = "git+https://github.com/anotherwildo/ouroboros?branch=main#4f6201a44a092c5b059e81205c48db3b0475a31f"
 dependencies = [
  "beatpad-core",
  "hound",
@@ -3115,7 +3115,7 @@ dependencies = [
 [[package]]
 name = "ouroboros-jam"
 version = "0.1.0"
-source = "git+https://github.com/anotherwildo/ouroboros?branch=main#85a946eb4089abe93ee93a310b4b527a408a23f7"
+source = "git+https://github.com/anotherwildo/ouroboros?branch=main#4f6201a44a092c5b059e81205c48db3b0475a31f"
 dependencies = [
  "opus",
  "parking_lot 0.12.5",
@@ -3953,8 +3953,8 @@ dependencies = [
 
 [[package]]
 name = "tae-core"
-version = "0.4.0"
-source = "git+https://github.com/anotherwildo/tae-control#e4d59241c3e56e44ead72e71d3a72b9f482010bc"
+version = "0.5.0"
+source = "git+https://github.com/anotherwildo/tae-control#2d11b67ad50e07c08d7a58dfbc479d7f5cbc39da"
 dependencies = [
  "alsa 0.9.1",
  "midir",
