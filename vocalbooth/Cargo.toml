@@ -1,6 +1,6 @@
 [package]
 name = "ouroboros-vocal-booth"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Ouroboros Vocal Booth: a vocal chain in a room, as a CLAP/VST3 plugin and a standalone app, for Linux, macOS and Windows"
